@@ -20,7 +20,7 @@ import android.widget.*
 class Ev(c: Context, private val gecmis: Gecmis, private val favoriler: () -> List<Site>, private val gizli: () -> Set<String>, private val is_: Isler) : FrameLayout(c) {
     interface Isler { fun git(s: String); fun devam(v: Izlenen); fun favoriSil(u: String); fun hazirGizle(u: String); fun guncelle() }
     private val uzay = Uzay(c); private val sira = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(dp(48), dp(26), 0, dp(40)) }
-    private val kay = ScrollView(c).apply { isVerticalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; isFocusable = false; addView(sira, LayoutParams(-1, -2)) }
+    private val kay = Kaydirma(c).apply { isVerticalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; isFocusable = false; addView(sira, LayoutParams(-1, -2)) }
     val ara = EditText(c)
 
     init {
@@ -28,7 +28,7 @@ class Ev(c: Context, private val gecmis: Gecmis, private val favoriler: () -> Li
         ara.apply { setSingleLine(); hint = "Ara ya da adres yaz"; textSize = 18f; setTextColor(Color.WHITE); setHintTextColor(0xB3DCE8FF.toInt()); typeface = ORTA; imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; showSoftInputOnFocus = false
             setCompoundDrawablesWithIntrinsicBounds(SimgeCizim(Simge.ARA, dp(24), 0xFF9CC8FF.toInt()), null, null, null); compoundDrawablePadding = dp(12); setPadding(dp(20), 0, dp(20), 0)
-            val boya = { background = kutu(dp(28), if (isFocused) 0xE6152C5C.toInt() else 0x8C14223F.toInt(), if (isFocused) TURUNCU else 0x40FFFFFF, if (isFocused) dp(2) else dp(1)) }; boya(); setOnFocusChangeListener { _, _ -> boya() }
+            val boya = { background = kutu(dp(28), if (isFocused) 0xE6152C5C.toInt() else 0x8C14223F.toInt(), if (isFocused) TURUNCU else 0x40FFFFFF, if (isFocused) dp(2) else dp(1)) }; boya(); setOnFocusChangeListener { _, o -> boya(); if (o) post { kay.smoothScrollTo(0, 0) } }
             setOnClickListener { context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0) }
             setOnEditorActionListener { _, _, e -> if (e == null || e.action == KeyEvent.ACTION_DOWN) { val s = text.toString(); if (s.isNotBlank()) { setText(""); is_.git(s) } }; true } }
     }
@@ -51,7 +51,7 @@ class Ev(c: Context, private val gecmis: Gecmis, private val favoriler: () -> Li
         val alt = LinearLayout(context).apply { clipChildren = false }
         fun ekle(d: View) = alt.addView(d, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         ekle(Dugme(context, "Nasıl kullanılır?") { yardim() })
-        if (v.isNotEmpty() || g.isNotEmpty()) ekle(Dugme(context, "Geçmişi temizle") { AlertDialog.Builder(context).setTitle("Geçmiş silinsin mi?").setMessage("Yarım kalan videolar ve gezdiğin siteler listeden silinir. Yıldızladıkların kalır.").setPositiveButton("Sil") { _, _ -> gecmis.temizle(); Resimler.temizle(context); doldur(); ara.requestFocus() }.setNegativeButton("Vazgeç", null).show() })
+        if (v.isNotEmpty() || g.isNotEmpty()) ekle(Dugme(context, "Geçmişi temizle") { AlertDialog.Builder(context).setTitle("Geçmiş silinsin mi?").setMessage("Yarım kalan videolar ve gezdiğin siteler listeden silinir. Yıldızladıkların kalır.").setPositiveButton("Sil") { _, _ -> gecmis.temizle(); Resimler.temizle(context); doldur(); ara.requestFocus() }.setNegativeButton("Vazgeç", null).show().getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus() })
         ekle(Dugme(context, "Güncelleme denetle") { is_.guncelle() })
         sira.addView(alt, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(26) })
     }
@@ -59,7 +59,7 @@ class Ev(c: Context, private val gecmis: Gecmis, private val favoriler: () -> Li
     private fun satir(ad: String, l: List<View>) {
         sira.addView(TextView(context).apply { text = ad; textSize = 15f; setTextColor(0xFFDCE7F7.toInt()); typeface = ORTA }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
         val s = LinearLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, dp(9), dp(48), dp(5)) }; l.forEach { s.addView(it) }
-        sira.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; isFocusable = false; addView(s) }, LinearLayout.LayoutParams(-1, -2))
+        sira.addView(YanKaydirma(context).apply { isHorizontalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; isFocusable = false; addView(s) }, LinearLayout.LayoutParams(-1, -2))
     }
     private fun siteKart(s: Site, sil: () -> Unit): Kart { val alan = Uri.parse(s.url).host.orEmpty(); return kart(132, 84, s.ad, { is_.git(s.url) }, sil).also { k -> k.harf = alan.removePrefix("www.").removePrefix("tr."); Resimler.simge(context, alan) { b -> k.simge = b } } }
     private fun kart(en: Int, boy: Int, ad: String, ac: () -> Unit, sil: () -> Unit) = Kart(context, ad).apply {
@@ -71,6 +71,14 @@ class Ev(c: Context, private val gecmis: Gecmis, private val favoriler: () -> Li
         val HAZIR = listOf(Site("https://www.google.com", "Google"), Site("https://www.tabii.com", "tabii (TRT)"), Site("https://www.trtcocuk.net.tr", "TRT Çocuk"), Site("https://www.trthaber.com", "TRT Haber"), Site("https://tr.wikipedia.org", "Vikipedi"), Site("https://archive.org/details/feature_films", "Archive filmler"))
     }
 }
+
+/** Hazır kaydırıcı, hızlı basışta ekrandan çıkan seçimi başka karta atlatıyor; yön tuşları odak aramasına bırakılır. */
+private class Kaydirma(c: Context) : ScrollView(c) {
+    override fun executeKeyEvent(e: KeyEvent) = false
+    /** Seçilen satırın başlığı da görünsün. */
+    override fun computeScrollDeltaToGetChildRectOnScreen(r: Rect) = super.computeScrollDeltaToGetChildRectOnScreen(Rect(r).apply { top = if (top < dp(150)) 0 else top - dp(44); bottom += dp(34) })
+}
+private class YanKaydirma(c: Context) : HorizontalScrollView(c) { override fun executeKeyEvent(e: KeyEvent) = false }
 
 /** Site ya da video kartı; seçilince büyür ve parlar. */
 @SuppressLint("ViewConstructor")
