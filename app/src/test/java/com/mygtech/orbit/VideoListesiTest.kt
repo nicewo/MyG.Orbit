@@ -44,6 +44,36 @@ class VideoListesiTest {
         assertEquals(listOf("ana.mp4", "akis", "a.m3u8?t=1", "dosya2.mp4", "dosya1.mp4"), urller().map { it.removePrefix("https://x/") })
     }
 
+    private fun c(u: String, cerceve: String?, ana: Boolean = false) = Video(u, emptyMap(), "hls", ana, cerceve)
+
+    @Test fun eskiAnaYeniDuzListe() {
+        l.ekle(c("eski", "a", ana = true), 0)
+        l.yeniVideo("a", 10000); l.ekle(c("yeni", "a"), 10000)
+        assertEquals(listOf("yeni", "eski"), urller())
+    }
+
+    @Test fun yeniVideoUcSaniye() {
+        l.ekle(c("eski", "a", ana = true), 999); l.ekle(c("taze", "a", ana = true), 1000)
+        l.ekle(c("duz", "a"), 3000)
+        l.yeniVideo("a", 4000)
+        assertEquals(listOf("taze", "duz", "eski"), urller())
+    }
+
+    @Test fun eskiUrlYenidenGelir() {
+        l.adresDegisti("https://x/1", 0)
+        l.ekle(c("a", "a", ana = true), 0); l.yeniVideo("a", 10000); l.ekle(c("b", "a"), 10000)
+        l.adresDegisti("https://x/2", 20000); l.adresDegisti("https://x/1", 30000)
+        assertEquals(listOf("b", "a"), urller()) // eskilik arşivde de kalır
+        l.ekle(c("a", "a"), 31000)
+        assertEquals(listOf("a", "b"), urller())
+    }
+
+    @Test fun baskaCerceveEtkilenmez() {
+        l.ekle(c("baska", "b", ana = true), 0); l.ekle(c("bilinmeyen", null, ana = true), 0); l.ekle(c("eski", "a", ana = true), 0)
+        l.yeniVideo("a", 10000)
+        assertEquals(listOf("bilinmeyen", "baska", "eski"), urller())
+    }
+
     @Test fun onIkiSiniri() {
         for (i in 1..12) l.ekle(v("$i.mp4"), i.toLong())
         l.ekle(v("1.mp4"), 13); l.ekle(v("13.mp4"), 14)

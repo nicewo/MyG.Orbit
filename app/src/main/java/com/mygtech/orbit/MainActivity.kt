@@ -71,7 +71,8 @@ class MainActivity : Activity(), Ev.Isler {
             }
         }
         Dinleyici.bagla(web, { if (!evde) ekle(it.copy(baslik = basliklar.al(it.url))) },
-            { d, yanit -> if (!evde) durumGeldi(d, yanit) }, { if (durumlar.remove(it) != null) videoYaz() })
+            { d, yanit -> if (!evde) durumGeldi(d, yanit) }, { if (durumlar.remove(it) != null) videoYaz() },
+            { if (!evde) { videolar.yeniVideo(it, SystemClock.uptimeMillis()); videoYaz() } })
         adres = EditText(this).apply {
             setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); textSize = 14f; showSoftInputOnFocus = false
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI

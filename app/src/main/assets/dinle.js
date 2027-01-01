@@ -6,15 +6,18 @@
     if (!kopru) return;
     var SINIR = 2 * 1024 * 1024;
     var c = Math.random().toString(36).slice(2, 10);
-    var gonderilen = {};
+    var gonderilen = {}; // anahtar → son yollama anı
+    var sayac = 0;
 
     function bildir(url, tur, ana) {
       try {
         var u = new URL(url, document.baseURI).href;
         if (!/^https?:/i.test(u) || u.length > 4000) return;
         var anahtar = u + (ana ? ' a' : '');
-        if (gonderilen[anahtar]) return;
-        gonderilen[anahtar] = true;
+        var an = Date.now();
+        if (an - gonderilen[anahtar] < 2000) return;
+        if (!(anahtar in gonderilen) && ++sayac > 300) { gonderilen = {}; sayac = 1; }
+        gonderilen[anahtar] = an;
         kopru.postMessage(JSON.stringify({ k: 'akis', url: u, tur: tur, ana: ana, c: c }));
       } catch (e) {}
     }
@@ -127,6 +130,8 @@
       try {
         var v = olay.target;
         if (v && v.tagName === 'VIDEO') {
+          // Duraklat/sürdür ve ileri sarma loadstart üretmez
+          if (olay.type === 'loadstart') kopru.postMessage(JSON.stringify({ k: 'yeni', c: c }));
           var src = v.currentSrc || v.src;
           if (/^https?:/i.test(src)) bildir(src, null, false);
         }

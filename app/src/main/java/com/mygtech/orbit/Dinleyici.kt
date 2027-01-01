@@ -46,6 +46,9 @@ object Dinleyici {
     /** {k:"yok",c} → videosu kalmayan çerçeve; değilse null. */
     fun yokCoz(mesaj: String?): String? = nesne(mesaj)?.takeIf { it.opt("k") == "yok" }?.let(::cerceveAdi)
 
+    /** {k:"yeni",c} → yeni video yüklemeye başlayan çerçeve; değilse null. */
+    fun yeniCoz(mesaj: String?): String? = nesne(mesaj)?.takeIf { it.opt("k") == "yeni" }?.let(::cerceveAdi)
+
     /** Sayfadaki videonun akışı: src http ise o adres; değilse (blob) aynı çerçevenin, o da yoksa listenin ilki. */
     fun esle(d: Durum, sirali: List<Video>): Video? {
         if (d.src.startsWith("http://", true) || d.src.startsWith("https://", true))
@@ -55,13 +58,13 @@ object Dinleyici {
 
     /** İlk sayfa yüklenmeden çağrılmalı. WebView desteklemiyorsa bir şey yapmaz; istek adresinden yakalama sürer. */
     @SuppressLint("RequiresFeature")
-    fun bagla(web: WebView, gelen: (Video) -> Unit, durum: (Durum, JavaScriptReplyProxy) -> Unit, yok: (String) -> Unit) {
+    fun bagla(web: WebView, gelen: (Video) -> Unit, durum: (Durum, JavaScriptReplyProxy) -> Unit, yok: (String) -> Unit, yeni: (String) -> Unit) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         val betik = web.context.assets.open("dinle.js").bufferedReader().use { it.readText() }
         // Metin olmayan mesajda data hata fırlatır
         WebViewCompat.addWebMessageListener(web, "orbitKopru", setOf("*")) { _, m, _, _, yanit ->
             val s = runCatching { m.data }.getOrNull()
-            coz(s)?.let(gelen); durumCoz(s)?.let { durum(it, yanit) }; yokCoz(s)?.let(yok)
+            coz(s)?.let(gelen); durumCoz(s)?.let { durum(it, yanit) }; yokCoz(s)?.let(yok); yeniCoz(s)?.let(yeni)
         }
         WebViewCompat.addDocumentStartJavaScript(web, betik, setOf("*"))
     }
