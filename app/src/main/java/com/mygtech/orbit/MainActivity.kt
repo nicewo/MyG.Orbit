@@ -37,6 +37,7 @@ class MainActivity : Activity(), Ev.Isler {
     private lateinit var ilerleme: View
     private lateinit var ev: Ev
     private val videolar = VideoListesi()
+    private val basliklar = Basliklar()
     private var tamEkran: View? = null
     private var tamEkranGeri: WebChromeClient.CustomViewCallback? = null
     private val ayar by lazy { getSharedPreferences("t", 0) }
@@ -67,6 +68,7 @@ class MainActivity : Activity(), Ev.Isler {
                 else bildir("Dosya indirme yok")
             }
         }
+        Dinleyici.bagla(web) { if (!evde) ekle(it.copy(baslik = basliklar.al(it.url)), mesajdan = true) }
         adres = EditText(this).apply {
             setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); textSize = 14f; showSoftInputOnFocus = false
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
@@ -157,19 +159,24 @@ class MainActivity : Activity(), Ev.Isler {
         if (r.isForMainFrame) return null
         if (engelAcik && engel.reklamMi(r.url.host)) { engellenen++; return WebResourceResponse("text/plain", "utf-8", 204, "No Content", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0))) }
         val u = r.url.toString()
-        if (u.startsWith("http") && videoMu(u)) {
-            val h = r.requestHeaders.filterKeys { it.equals("Referer", true) || it.equals("Origin", true) }
-            runOnUiThread { ekle(Video(u, h)) }
+        if (u.startsWith("http")) {
+            val h = basliklar.koy(u, r.requestHeaders)
+            if (videoMu(u)) runOnUiThread { ekle(Video(u, h)) }
         }
         return null
     }
-    private fun ekle(v: Video) {
+    /** mesajdan: sayfanın bildirdiği akış; güvenilmez olduğu için kendiliğinden oynatma başlatmaz. */
+    private fun ekle(v: Video, mesajdan: Boolean = false) {
         val ilk = videolar.sayi == 0
-        if (!videolar.ekle(v, SystemClock.uptimeMillis())) return
+        val yeni = videolar.ekle(v, SystemClock.uptimeMillis())
+        // Aynı url önce mesajla gelmiş olabilir: devam isteği yeni olmasa da istek yakalanınca işler
+        val d = bekleyenDevam.takeUnless { mesajdan }
+        val devamEt = d != null && d == web.url
+        if (d != null) bekleyenDevam = null
+        if (devamEt) web.postDelayed({ if (!evde && videolar.sayi > 0 && d == web.url) oynat(videolar.sirali()[0]) }, 1500)
+        if (!yeni) return
         Log.i(TAG, "video bulundu: ${Uri.parse(v.url).host}"); videoYaz()
-        if (ilk) { val d = bekleyenDevam; bekleyenDevam = null
-            if (d != null && d == web.url) web.postDelayed({ if (!evde && videolar.sayi > 0 && d == web.url) oynat(videolar.sirali()[0]) }, 1500)
-            else bildir("TV'de oynat: OK'e basılı tut", 6000, true) }
+        if (ilk && !devamEt) bildir("TV'de oynat: OK'e basılı tut", 6000, true)
     }
     private fun videoYaz() { val n = videolar.sayi; videoDugme.text = if (n == 0) "Video yok" else "TV'de oynat" + if (n > 1) " ($n)" else ""; videoDugme.vurgulu = n > 0 }
     private fun videoSec() {
