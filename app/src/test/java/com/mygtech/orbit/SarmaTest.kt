@@ -15,6 +15,22 @@ class SarmaTest {
         s.bas(yon, false, simdi, konum, uzunluk, true); s.birak(simdi)
     }
 
+    @Test fun sureBicimi() {
+        assertEquals("1:02:09", sureYaz(3_729_000))
+        assertEquals("4:05", sureYaz(245_999))
+        assertEquals("0:00", sureYaz(-5_000))
+        assertEquals("1:00:00", sureYaz(3_600_000))
+    }
+
+    @Test fun bitisSaatiHesabi() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val an = 22 * 3_600_000L // 22:00
+        assertEquals("23:40", bitisSaati(an, 0, 6_000_000, utc))
+        assertEquals("00:10", bitisSaati(an, 600_000, 8_400_000, utc)) // gece yarısını aşar
+        assertEquals("22:00", bitisSaati(an, 10_000, 5_000, utc))
+        assertEquals("01:00", saatYaz(an, java.util.TimeZone.getTimeZone("GMT+03:00")))
+    }
+
     @Test fun tekBasis() {
         tek(1, 0, 100_000)
         assertEquals(10_000L, toplam); assertEquals(true, sariyor)

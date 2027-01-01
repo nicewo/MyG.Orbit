@@ -14,14 +14,15 @@ fun View.dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 val ORTA: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 fun kutu(r: Int, renk: Int, cizgi: Int = 0, kalin: Int = 0) = GradientDrawable().apply { cornerRadius = r.toFloat(); setColor(renk); if (kalin > 0) setStroke(kalin, cizgi) }
 
-enum class Simge { GERI, EV, YENILE, YILDIZ, YILDIZ_DOLU, KALKAN, KALKAN_KAPALI, OYNAT, ARA }
+enum class Simge { GERI, EV, YENILE, YILDIZ, YILDIZ_DOLU, KALKAN, KALKAN_KAPALI, OYNAT, ARA, DURAKLAT, AYAR }
 
 /** Çizgi simgeler; yazı tipi simgeleri her televizyonda farklı göründüğü için elle çizilir. */
 class SimgeCizim(private val tur: Simge, private val boy: Int, private val renk: Int = Color.WHITE) : Drawable() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = renk; style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val y = Path()
     override fun getIntrinsicWidth() = boy; override fun getIntrinsicHeight() = boy
     override fun draw(c: Canvas) {
-        c.save(); c.translate(bounds.left.toFloat(), bounds.top.toFloat()); c.scale(boy / 24f, boy / 24f); val y = Path(); p.style = Paint.Style.STROKE
+        c.save(); c.translate(bounds.left.toFloat(), bounds.top.toFloat()); c.scale(boy / 24f, boy / 24f); y.reset(); p.style = Paint.Style.STROKE
         when (tur) {
             Simge.GERI -> { y.moveTo(14.5f, 5f); y.lineTo(7.5f, 12f); y.lineTo(14.5f, 19f); c.drawPath(y, p) }
             Simge.EV -> { y.moveTo(4f, 11.5f); y.lineTo(12f, 4.5f); y.lineTo(20f, 11.5f); y.moveTo(6.2f, 10f); y.lineTo(6.2f, 19.5f); y.lineTo(17.8f, 19.5f); y.lineTo(17.8f, 10f); c.drawPath(y, p) }
@@ -32,6 +33,8 @@ class SimgeCizim(private val tur: Simge, private val boy: Int, private val renk:
                 if (tur == Simge.KALKAN) { p.color = 0xFF5BE0A0.toInt(); c.drawPath(y, p); y.reset(); y.moveTo(8.8f, 12f); y.lineTo(11.2f, 14.4f); y.lineTo(15.4f, 9.6f); c.drawPath(y, p) } else { p.color = 0xFF8894A6.toInt(); c.drawPath(y, p); c.drawLine(4.5f, 20f, 19.5f, 4.5f, p) }; p.color = renk }
             Simge.OYNAT -> { y.moveTo(8f, 5f); y.lineTo(19f, 12f); y.lineTo(8f, 19f); y.close(); p.style = Paint.Style.FILL_AND_STROKE; c.drawPath(y, p) }
             Simge.ARA -> { c.drawCircle(10.5f, 10.5f, 6f, p); c.drawLine(15f, 15f, 19.5f, 19.5f, p) }
+            Simge.DURAKLAT -> { p.strokeWidth = 4f; c.drawLine(8.5f, 6f, 8.5f, 18f, p); c.drawLine(15.5f, 6f, 15.5f, 18f, p); p.strokeWidth = 2f }
+            Simge.AYAR -> { c.drawCircle(12f, 12f, 6f, p); c.drawCircle(12f, 12f, 2.2f, p); for (i in 0..7) { val a = i * PI / 4; val u = cos(a).toFloat(); val v = sin(a).toFloat(); c.drawLine(12 + 6 * u, 12 + 6 * v, 12 + 9 * u, 12 + 9 * v, p) } }
         }
         c.restore()
     }

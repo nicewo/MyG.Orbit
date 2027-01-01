@@ -4,22 +4,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
-import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.OptIn
@@ -37,7 +32,7 @@ import androidx.media3.ui.PlayerView
 class OynaticiActivity : Activity() {
     private var oyn: ExoPlayer? = null
     private lateinit var ekran: PlayerView
-    private lateinit var baslik: TextView
+    private lateinit var arayuz: OynaticiArayuz
     private var konum = 0L
     private var devamBakildi = false
     private var bitti = false
@@ -56,11 +51,25 @@ class OynaticiActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        ekran = PlayerView(this).apply { useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING) }
-        baslik = TextView(this).apply { text = intent.getStringExtra("ad"); textSize = 19f; typeface = ORTA; setTextColor(Color.WHITE); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(40), dp(26), dp(40), dp(46)); background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xCC000000.toInt(), 0)) }
-        setContentView(FrameLayout(this).apply { addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(baslik, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)) }); konum = b?.getLong("k") ?: 0L
+        ekran = PlayerView(this).apply { useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER) }
+        arayuz = OynaticiArayuz(this, intent.getStringExtra("ad").orEmpty())
+        arayuz.tiklandi = ::tikla
+        sarma.dinleyici = arayuz::sarma
+        setContentView(FrameLayout(this).apply { addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(arayuz, FrameLayout.LayoutParams(-1, -1)) }); konum = b?.getLong("k") ?: 0L
         // Android 16'da Geri tuşu finish()'e uğramayabiliyor; sonuç dönsün diye açıkça çağrılır
-        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { finish() }
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { geri() }
+    }
+    @Deprecated("Android istiyor") override fun onBackPressed() = geri()
+    /** Arayüz açık ve video oynuyorsa önce onu gizler, yoksa çıkar. */
+    private fun geri() { if (arayuz.acik && oyn?.playWhenReady == true) arayuz.kapat() else finish() }
+    private fun degistir() { oyn?.let { it.playWhenReady = !it.playWhenReady; arayuz.parla(it.playWhenReady) } }
+    private fun tikla(oran: Float?) {
+        val p = oyn ?: return
+        if (oran == null) return degistir()
+        if (!devamBakildi || !p.isCurrentMediaItemSeekable || p.duration <= 0) return
+        sarma.sifirla()
+        p.seekTo((p.duration * oran.toDouble()).toLong().coerceAtMost((p.duration - 2_000).coerceAtLeast(0)))
+        arayuz.tazele()
     }
     /** Son konum, oynatıcı bırakılmadan (onStop'tan önce) okunur. Hiç başlamadıysa istenen "bas" geri döner. */
     override fun finish() {
@@ -79,12 +88,9 @@ class OynaticiActivity : Activity() {
             CookieManager.getInstance().getCookie(s.uri.toString())?.let { s.withAdditionalHeaders(mapOf("Cookie" to it)) } ?: s
         }
         val tur = medyaTuru(intent.getStringExtra("tur"), url)
-        // Film adı ilk 4 sn ve duraklayınca görünür
-        val adSonu = SystemClock.uptimeMillis() + 4_000
-        baslik.visibility = View.VISIBLE
-        ekran.postDelayed({ if (oyn?.playWhenReady == true) baslik.visibility = View.GONE }, 4_000)
         oyn = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(kaynak)).build().also { p ->
             ekran.player = p
+            arayuz.oynatici = p; arayuz.ac()
             dilUygula(p)
             fun oge() = MediaItem.Builder().setUri(url).setMimeType(tur).setSubtitleConfigurations(yazilar.toList()).build()
             p.addListener(object : Player.Listener {
@@ -99,15 +105,16 @@ class OynaticiActivity : Activity() {
                 override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = dilKaydet(parameters)
                 override fun onVideoSizeChanged(v: VideoSize) { Log.i(MainActivity.TAG, "goruntu ${v.width}x${v.height}") }
                 override fun onPlaybackStateChanged(d: Int) {
+                    arayuz.yukleniyor(d == Player.STATE_BUFFERING)
                     if (d == Player.STATE_ENDED) { bitti = true; yaz(); finish(); return }
                     if (d != Player.STATE_READY || devamBakildi) return
                     devamBakildi = true
                     val k = gecmis.konum(intent.getStringExtra("sayfa").orEmpty(), p.duration)
                     val a = atlama(konum, bas, k, p.isCurrentMediaItemLive, p.duration) ?: return
                     p.seekTo(a.ms)
-                    if (a.bildir) Toast.makeText(this@OynaticiActivity, "Kaldığın yerden: %d:%02d".format(k / 60_000, k / 1000 % 60), Toast.LENGTH_LONG).show()
+                    if (a.bildir) Toast.makeText(this@OynaticiActivity, "Kaldığın yerden: ${sureYaz(k)}", Toast.LENGTH_LONG).show()
                 }
-                override fun onPlayWhenReadyChanged(oynat: Boolean, neden: Int) { baslik.visibility = if (!oynat || SystemClock.uptimeMillis() < adSonu) View.VISIBLE else View.GONE }
+                override fun onPlayWhenReadyChanged(oynat: Boolean, neden: Int) = arayuz.oynatma(oynat)
                 override fun onIsPlayingChanged(o: Boolean) { Log.i(MainActivity.TAG, "oynuyor=$o") }
             })
             p.setMediaItem(oge(), konum)
@@ -142,12 +149,13 @@ class OynaticiActivity : Activity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val ilkBasis = e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
         when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (ilkBasis) arayuz.ac()
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> sarTusu(-1, e)
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> sarTusu(1, e)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
-                if (ilkBasis) oyn?.let { it.playWhenReady = !it.playWhenReady }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> if (ilkBasis) oyn?.play()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (ilkBasis) oyn?.pause()
+                if (ilkBasis) { arayuz.ac(); degistir() }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (ilkBasis) { arayuz.ac(); oyn?.play(); arayuz.parla(true) }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (ilkBasis) { arayuz.ac(); oyn?.pause(); arayuz.parla(false) }
             KeyEvent.KEYCODE_MEDIA_STOP -> if (ilkBasis) finish()
             else -> return super.dispatchKeyEvent(e)
         }
@@ -155,13 +163,14 @@ class OynaticiActivity : Activity() {
     }
     private fun sarTusu(yon: Int, e: KeyEvent) {
         val p = oyn ?: return
+        if (e.action == KeyEvent.ACTION_DOWN) arayuz.ac() // canlıda ya da sarılamayan videoda da arayüz açılır
         val simdi = SystemClock.uptimeMillis()
         // Kaldığın yere atlanmadan önce sarılmaz
         if (e.action == KeyEvent.ACTION_DOWN) sarma.bas(yon, e.repeatCount > 0, simdi, p.currentPosition, p.duration, devamBakildi && p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive)
         else sarma.birak(simdi)
         ekran.removeCallbacks(sar); ekran.postDelayed(sar, Sarma.BEKLEME)
     }
-    private val sar = Runnable { sarma.uygula(SystemClock.uptimeMillis())?.let { oyn?.seekTo(it) } }
+    private val sar = Runnable { sarma.uygula(SystemClock.uptimeMillis())?.let { oyn?.seekTo(it); arayuz.tazele() } }
     /** Ana sayfadaki kart için görüntüden kare alınır; oynatıcı kapanırken yüzey gitmiş olabildiğinden ara ara yenilenir. */
     private val kareAl = object : Runnable { override fun run() {
         val y = ekran.videoSurfaceView as? SurfaceView; val p = oyn ?: return; val v = p.videoSize
@@ -170,6 +179,6 @@ class OynaticiActivity : Activity() {
         ekran.postDelayed(this, 15_000) } }
     private fun yaz() { val p = oyn ?: return; if (!devamBakildi || p.isCurrentMediaItemLive || p.duration <= 0) return
         gecmis.izlendi(Izlenen(intent.getStringExtra("sayfa").orEmpty(), intent.getStringExtra("ad").orEmpty(), intent.getStringExtra("resim").orEmpty(), p.currentPosition, p.duration)) }
-    override fun onStop() { ekran.removeCallbacks(kareAl); ekran.removeCallbacks(sar); sarma.sifirla();yaz(); oyn?.let { konum = it.currentPosition; it.release() }; oyn = null; ekran.player = null; super.onStop() }
+    override fun onStop() { ekran.removeCallbacks(kareAl); ekran.removeCallbacks(sar); sarma.sifirla(); arayuz.durdur(); yaz(); oyn?.let { konum = it.currentPosition; it.release() }; oyn = null; ekran.player = null; super.onStop() }
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putLong("k", oyn?.currentPosition ?: konum) }
 }
