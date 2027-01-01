@@ -13,12 +13,35 @@
       try {
         var u = new URL(url, document.baseURI).href;
         if (!/^https?:/i.test(u) || u.length > 4000) return;
-        var anahtar = u + (ana ? ' a' : '');
-        var an = Date.now();
-        if (an - gonderilen[anahtar] < 2000) return;
-        if (!(anahtar in gonderilen) && ++sayac > 300) { gonderilen = {}; sayac = 1; }
-        gonderilen[anahtar] = an;
+        if (!sirasi(u + (ana ? ' a' : ''))) return;
         kopru.postMessage(JSON.stringify({ k: 'akis', url: u, tur: tur, ana: ana, c: c }));
+      } catch (e) {}
+    }
+
+    // Aynı şey 2 saniyede bir kereden çok yollanmaz
+    function sirasi(anahtar) {
+      var an = Date.now();
+      if (an - gonderilen[anahtar] < 2000) return false;
+      if (!(anahtar in gonderilen) && ++sayac > 300) { gonderilen = {}; sayac = 1; }
+      gonderilen[anahtar] = an;
+      return true;
+    }
+
+    // y: adres bir <track>ten değil, fetch/XHR yanıtından bulundu
+    function yazi(url, ad, dil, y) {
+      try {
+        var u = new URL(url, document.baseURI).href;
+        if (!/^https?:/i.test(u) || u.length > 4000 || !sirasi(u + (y ? ' y' : ' t'))) return;
+        kopru.postMessage(JSON.stringify({ k: 'yazi', url: u, ad: String(ad || '').slice(0, 60), dil: String(dil || '').slice(0, 12), c: c, y: y }));
+      } catch (e) {}
+    }
+
+    function izler() {
+      try {
+        var l = document.querySelectorAll('track');
+        for (var i = 0; i < l.length; i++) {
+          if ((l[i].kind === 'subtitles' || l[i].kind === 'captions') && l[i].getAttribute('src')) yazi(l[i].src, l[i].label, l[i].srclang, false);
+        }
       } catch (e) {}
     }
 
@@ -29,7 +52,7 @@
       return null;
     }
 
-    // 'hls', 'dash', null (değil) ya da '' (karar için daha çok veri gerek)
+    // 'hls', 'dash', 'vtt', null (değil) ya da '' (karar için daha çok veri gerek)
     function govdeden(s) {
       var t = s.replace(/^[\uFEFF\s]+/, '');
       while (/^<[?!]/.test(t)) {
@@ -39,11 +62,14 @@
       }
       if (t.indexOf('#EXTM3U') === 0) return 'hls';
       if (/^<MPD[\s>]/.test(t)) return 'dash';
-      return '#EXTM3U'.indexOf(t) === 0 || '<MPD '.indexOf(t) === 0 ? '' : null;
+      if (t.indexOf('WEBVTT') === 0) return 'vtt';
+      return '#EXTM3U'.indexOf(t) === 0 || '<MPD '.indexOf(t) === 0 || 'WEBVTT'.indexOf(t) === 0 ? '' : null;
     }
 
     function sonuc(url, tip, metin) {
-      var tur = (metin && govdeden(metin)) || turden(tip);
+      var govde = metin && govdeden(metin);
+      if (govde === 'vtt') { yazi(url, '', '', true); return; }
+      var tur = govde || turden(tip);
       if (tur) bildir(url, tur, !!metin && metin.indexOf('#EXT-X-STREAM-INF') >= 0);
     }
 
@@ -65,7 +91,8 @@
               boy += p.value.byteLength;
               if (boy > SINIR) { birak(); sonuc(url, tip, ''); return; }
               metin += cozucu.decode(p.value, { stream: true });
-              if (govdeden(metin) !== null) { oku(); return; }
+              var g = govdeden(metin);
+              if (g !== null && g !== 'vtt') { oku(); return; }
               birak();
             }
             sonuc(url, tip, metin);
@@ -182,7 +209,7 @@
     document.addEventListener('emptied', function (o) { korumali.delete(o.target); durum(); }, true);
     document.addEventListener('encrypted', function (o) { korumali.add(o.target); durum(); }, true);
     window.addEventListener('pagehide', function () { try { if (izlenen) yok(); } catch (e) {} });
-    setInterval(durum, 1000);
+    setInterval(function () { durum(); izler(); }, 1000);
 
     kopru.onmessage = function (o) {
       try {

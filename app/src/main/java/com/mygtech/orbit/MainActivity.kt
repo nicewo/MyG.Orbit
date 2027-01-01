@@ -39,6 +39,7 @@ class MainActivity : Activity(), Ev.Isler {
     private lateinit var ev: Ev
     private val videolar = VideoListesi()
     private val basliklar = Basliklar()
+    private val altyazilar = Altyazilar()
     private var tamEkran: View? = null
     private var tamEkranGeri: WebChromeClient.CustomViewCallback? = null
     private val ayar by lazy { getSharedPreferences("t", 0) }
@@ -72,7 +73,8 @@ class MainActivity : Activity(), Ev.Isler {
         }
         Dinleyici.bagla(web, { if (!evde) ekle(it.copy(baslik = basliklar.al(it.url))) },
             { d, yanit -> if (!evde) durumGeldi(d, yanit) }, { if (durumlar.remove(it) != null) videoYaz() },
-            { if (!evde) { videolar.yeniVideo(it, SystemClock.uptimeMillis()); videoYaz() } })
+            { if (!evde) { videolar.yeniVideo(it, SystemClock.uptimeMillis()); videoYaz() } },
+            { if (!evde) altyazilar.ekle(it) })
         adres = EditText(this).apply {
             setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); textSize = 14f; showSoftInputOnFocus = false
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
@@ -190,7 +192,7 @@ class MainActivity : Activity(), Ev.Isler {
     private var donus: JavaScriptReplyProxy? = null // oynatıcıdan dönünce konumun yazılacağı çerçeve
     private var durumAdresi = ""
     private val tazele = Runnable { videoYaz() }
-    private fun durumSil() { durumlar.clear(); donus = null }
+    private fun durumSil() { durumlar.clear(); altyazilar.temizle(); donus = null }
     private fun durumAdres(u: String) { val a = u.substringBefore('#'); if (a != durumAdresi) { durumAdresi = a; durumSil() } }
     private fun durumGeldi(d: Durum, yanit: JavaScriptReplyProxy) {
         if (d.cerceve !in durumlar && durumlar.size >= 16) return
@@ -223,7 +225,7 @@ class MainActivity : Activity(), Ev.Isler {
             if (v == null) { bildir("Bu videonun akışı yakalanamadı, sayfada izlemeye devam et"); return }
             runCatching { k.yanit.postMessage("durdur") }
             val canli = k.d.sure < 0
-            oynat(if (v.baslik.isEmpty()) v.copy(baslik = basliklar.al(v.url)) else v, if (canli) -1 else (k.d.t * 1000).toLong(), k.yanit.takeUnless { canli })
+            oynat(if (v.baslik.isEmpty()) v.copy(baslik = basliklar.al(v.url)) else v, if (canli) -1 else (k.d.t * 1000).toLong(), k.yanit.takeUnless { canli }, k.d.cerceve)
             return
         }
         if (videolar.sayi == 0) { bildir("Önce sayfadaki videoyu başlat"); return }
@@ -248,14 +250,16 @@ class MainActivity : Activity(), Ev.Isler {
     @SuppressLint("RequiresFeature")
     private fun sayfayiDurdur() = durumlar.values.forEach { runCatching { it.yanit.postMessage("durdur") } }
 
-    private fun oynat(v: Video, bas: Long = -1, geri: JavaScriptReplyProxy? = null) {
+    private fun oynat(v: Video, bas: Long = -1, geri: JavaScriptReplyProxy? = null, cerceve: String? = v.cerceve) {
         donus = geri; bekleyenDevam = null
+        val yazi = altyazilar.al(cerceve)
         val sayfa = web.url.orEmpty(); val ad = web.title.orEmpty(); val ua = web.settings.userAgentString
         web.evaluateJavascript("(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause()});function m(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''}var v=document.querySelector('video[poster]');return {a:m('og:title'),r:m('og:image')||(v?v.poster:'')}})()") { c ->
             val j = runCatching { JSONObject(c) }.getOrDefault(JSONObject())
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(this, OynaticiActivity::class.java).putExtra("url", v.url).putExtra("tur", v.tur).putExtra("bas", bas).putExtra("ua", ua).putExtra("sayfa", sayfa)
                 .putExtra("ad", sadeAd(j.optString("a").ifBlank { ad }).take(200)).putExtra("resim", j.optString("r").takeIf { it.startsWith("http") }.orEmpty().take(1000))
+                .putExtra("yUrl", yazi.map { it.url }.toTypedArray()).putExtra("yAd", yazi.map { it.ad }.toTypedArray()).putExtra("yDil", yazi.map { it.dil }.toTypedArray())
                 .putExtra("h", Bundle().apply { v.baslik.forEach { (k, d) -> putString(k, d) } }), OYNATICI)
         }
     }

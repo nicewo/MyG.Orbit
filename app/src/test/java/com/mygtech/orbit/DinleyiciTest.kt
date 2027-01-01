@@ -6,6 +6,34 @@ import org.junit.Test
 class DinleyiciTest {
     private fun m(url: String) = """{"k":"akis","url":"$url","tur":"hls","ana":true,"c":"ab12"}"""
 
+    private fun y(url: String, ad: String = "Türkçe", dil: String = "tr") =
+        """{"k":"yazi","url":"$url","ad":"$ad","dil":"$dil","c":"ab12","y":false}"""
+
+    @Test fun altyazi() {
+        assertEquals(Altyazi("https://x/a.vtt", "Türkçe", "tr", "ab12"), Dinleyici.yaziCoz(y("https://x/a.vtt")))
+        listOf("blob:https://x/1", "javascript:alert(1)", "data:text/vtt,a", "https://x/" + "a".repeat(3991)).forEach { assertNull(it, Dinleyici.yaziCoz(y(it))) }
+        val uzun = Dinleyici.yaziCoz(y("https://x/a", "a".repeat(61), "d".repeat(13)))!!
+        assertEquals(60, uzun.ad.length)
+        assertEquals("", uzun.dil)
+    }
+
+    @Test fun altyaziSiniri() {
+        val l = Altyazilar()
+        repeat(25) { l.ekle(Altyazi("https://x/$it", "", "", "ab12")) }
+        assertEquals(20, l.al("ab12").size)
+        assertTrue(l.al("baska").isEmpty())
+        assertTrue(l.al(null).isEmpty())
+    }
+
+    @Test fun parcaliAltyazi() {
+        val l = Altyazilar()
+        l.ekle(Altyazi("https://x/iz", "", "tr", "ab12"))
+        repeat(8) { l.ekle(Altyazi("https://x/$it", "", "", "ab12", true)) }
+        assertEquals(9, l.al("ab12").size)
+        repeat(3) { l.ekle(Altyazi("https://x/p$it", "", "", "ab12", true)) }
+        assertEquals(listOf("https://x/iz"), l.al("ab12").map { it.url })
+    }
+
     @Test fun gecerliMesaj() {
         assertEquals(Video("https://x/akis", emptyMap(), "hls", true, "ab12"), Dinleyici.coz(m("https://x/akis")))
         assertEquals(Video("http://x/v", emptyMap()), Dinleyici.coz("""{"k":"akis","url":"http://x/v","tur":null,"ana":false}"""))

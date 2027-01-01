@@ -24,6 +24,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -40,6 +41,14 @@ class OynaticiActivity : Activity() {
     private var bitti = false
     private val bas get() = intent.getLongExtra("bas", -1)
     private val gecmis by lazy { MainActivity.gecmis(this) }
+    private val dil by lazy { getSharedPreferences("dil", 0) }
+    private val yazilar by lazy {
+        val ad = intent.getStringArrayExtra("yAd").orEmpty(); val d = intent.getStringArrayExtra("yDil").orEmpty()
+        intent.getStringArrayExtra("yUrl").orEmpty().mapIndexed { i, u ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(u)).setMimeType(MimeTypes.TEXT_VTT).setLanguage(d.getOrNull(i)?.ifEmpty { null })
+                .setLabel(ad.getOrNull(i)?.ifEmpty { null } ?: if (d.getOrNull(i).isNullOrEmpty()) "Altyazı ${i + 1}" else null).build()
+        }.toMutableList()
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -70,8 +79,18 @@ class OynaticiActivity : Activity() {
         val tur = medyaTuru(intent.getStringExtra("tur"), url)
         oyn = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(kaynak)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(30_000).build().also { p ->
             ekran.player = p
+            dilUygula(p)
+            fun oge() = MediaItem.Builder().setUri(url).setMimeType(tur).setSubtitleConfigurations(yazilar.toList()).build()
             p.addListener(object : Player.Listener {
-                override fun onPlayerError(e: PlaybackException) { Log.w(MainActivity.TAG, "oynatıcı", e); hata(url, e) }
+                override fun onPlayerError(e: PlaybackException) {
+                    Log.w(MainActivity.TAG, "oynatıcı", e)
+                    if (yazilar.isEmpty()) return hata(url, e)
+                    // Altyazı videoyu engellemesin: hatalı olan (bilinmiyorsa hepsi) çıkarılıp yeniden denenir
+                    val bozuk = (e.cause as? HttpDataSource.HttpDataSourceException)?.dataSpec?.uri
+                    if (!yazilar.removeAll { it.uri == bozuk }) yazilar.clear()
+                    p.setMediaItem(oge(), p.currentPosition); p.prepare()
+                }
+                override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = dilKaydet(parameters)
                 override fun onVideoSizeChanged(v: VideoSize) { Log.i(MainActivity.TAG, "goruntu ${v.width}x${v.height}") }
                 override fun onPlaybackStateChanged(d: Int) {
                     if (d == Player.STATE_ENDED) { bitti = true; yaz(); finish(); return }
@@ -84,9 +103,26 @@ class OynaticiActivity : Activity() {
                 }
                 override fun onIsPlayingChanged(o: Boolean) { Log.i(MainActivity.TAG, "oynuyor=$o") }
             })
-            p.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(tur).build(), konum)
+            p.setMediaItem(oge(), konum)
             p.playWhenReady = true; p.prepare(); ekran.postDelayed(kareAl, 8_000)
         }
+    }
+    /** Kayıtlı ses/altyazı dili; o dil yoksa oynatıcının varsayılanı kalır. "-": altyazı kapalı. */
+    private fun dilUygula(p: Player) {
+        val b = p.trackSelectionParameters.buildUpon()
+        dil.getString("ses", null)?.let { b.setPreferredAudioLanguage(it) }
+        dil.getString("yazi", null)?.let { if (it == "-") b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true) else b.setPreferredTextLanguage(it) }
+        p.trackSelectionParameters = b.build()
+    }
+    /** Menüden yapılan seçim: belli bir parça (override) ya da altyazıyı kapatma. */
+    private fun dilKaydet(s: TrackSelectionParameters) {
+        val e = dil.edit()
+        fun secilen(tur: Int) = s.overrides.values.firstOrNull { it.type == tur }?.mediaTrackGroup?.getFormat(0)
+        secilen(C.TRACK_TYPE_AUDIO)?.let { e.putString("ses", it.language) }
+        val y = secilen(C.TRACK_TYPE_TEXT)
+        if (y != null) e.putString("yazi", y.language)
+        else if (C.TRACK_TYPE_TEXT in s.disabledTrackTypes || s.ignoredTextSelectionFlags and C.SELECTION_FLAG_DEFAULT != 0) e.putString("yazi", "-")
+        e.apply()
     }
     private fun hata(url: String, e: PlaybackException) {
         if (isFinishing) return
