@@ -15,10 +15,11 @@ fun medyaTuru(tur: String?, url: String): String? = when {
 /**
  * Oynatıcı hazır olunca nereye atlanacağı; null: olduğu yerde kalır.
  * Sıra: [konum] (döndürme/arka plan, zaten uygulanmıştır), [bas] (-1: yok), [gecmis].
+ * İstisna: [bas] ilk 2 dakikadaysa ve [gecmis] en az 1 dakika ilerideyse (sayfada baştan açılmış) [gecmis] kazanır.
  */
 fun atlama(konum: Long, bas: Long, gecmis: Long, canli: Boolean, sure: Long): Atlama? = when {
     konum > 0 || canli || sure <= 0 -> null
-    bas >= 0 -> if (bas < sure) Atlama(bas, false) else null
+    bas >= 0 && !(bas < 120_000 && gecmis >= bas + 60_000) ->if (bas < sure) Atlama(bas, false) else null
     gecmis > 0 -> Atlama((gecmis - 3000).coerceAtLeast(0), true)
     else -> null
 }

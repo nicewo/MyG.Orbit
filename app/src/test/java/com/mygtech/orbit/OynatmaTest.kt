@@ -24,6 +24,14 @@ class OynatmaTest {
         assertNull(atlama(0, -1, 0, false, 60_000))
     }
 
+    @Test fun bastanAcilanVideoGecmisiEzmez() {
+        val saat = 3_600_000L; val gecmis = 45 * 60_000L
+        assertEquals(Atlama(gecmis - 3000, true), atlama(0, 5_000, gecmis, false, saat))
+        assertEquals(Atlama(600_000, false), atlama(0, 600_000, gecmis, false, saat))
+        assertEquals(Atlama(5_000, false), atlama(0, 5_000, 0, false, saat))
+        assertNull(atlama(0, 5_000, gecmis, true, saat))
+    }
+
     @Test fun canliYayin() {
         assertNull(atlama(0, 20_000, 30_000, true, 60_000))
     }

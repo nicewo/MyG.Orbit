@@ -47,7 +47,8 @@ class MainActivity : Activity(), Ev.Isler {
     @Volatile private var engelAcik = true
     private var engellenen = 0
     private var gecmisiSil = false
-    private var bekleyenDevam: String? = null
+    private var bekleyenDevam: String? = null // karttan devam: bu adresin videosu beklenir
+    private val devamBitti = Runnable { bekleyenDevam = null }
     private val evde get() = ev.visibility == View.VISIBLE
 
     override fun onCreate(b: Bundle?) {
@@ -69,7 +70,7 @@ class MainActivity : Activity(), Ev.Isler {
                 else bildir("Dosya indirme yok")
             }
         }
-        Dinleyici.bagla(web, { if (!evde) ekle(it.copy(baslik = basliklar.al(it.url)), mesajdan = true) },
+        Dinleyici.bagla(web, { if (!evde) ekle(it.copy(baslik = basliklar.al(it.url))) },
             { d, yanit -> if (!evde) durumGeldi(d, yanit) }, { if (durumlar.remove(it) != null) videoYaz() })
         adres = EditText(this).apply {
             setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); textSize = 14f; showSoftInputOnFocus = false
@@ -118,7 +119,7 @@ class MainActivity : Activity(), Ev.Isler {
         if (evde) { gecmisiSil = true; web.visibility = View.VISIBLE; ev.kapa(); web.onResume() }
         bekleyenDevam = null; web.loadUrl(url); web.requestFocus(); cubukGoster()
     }
-    override fun devam(v: Izlenen) { git(v.sayfa); bekleyenDevam = v.sayfa; bildir("Video hazır olunca kaldığın yerden açılacak", 5000) }
+    override fun devam(v: Izlenen) { git(v.sayfa); bekleyenDevam = v.sayfa; web.removeCallbacks(devamBitti); web.postDelayed(devamBitti, 60_000); bildir("Video hazır olunca kaldığın yerden açılacak", 5000) }
     override fun favoriSil(u: String) { ayar.edit().putStringSet("fav", favoriler().apply { removeAll { it.substringBefore("\n") == u } }).apply() }
     override fun hazirGizle(u: String) { ayar.edit().putStringSet("gizli", ayar.getStringSet("gizli", emptySet())!! + u).apply() }
     override fun guncelle() = Guncelleyici.denetle(this, true)
@@ -167,15 +168,17 @@ class MainActivity : Activity(), Ev.Isler {
         }
         return null
     }
-    /** mesajdan: sayfanın bildirdiği akış; güvenilmez olduğu için kendiliğinden oynatma başlatmaz. */
-    private fun ekle(v: Video, mesajdan: Boolean = false) {
+    /** Sayfanın mesajla bildirdiği akış güvenilmez: yalnız kullanıcı karttan geldiyse kendiliğinden oynatılır. */
+    private fun ekle(v: Video) {
         val ilk = videolar.sayi == 0
         val yeni = videolar.ekle(v, SystemClock.uptimeMillis())
-        // Aynı url önce mesajla gelmiş olabilir: devam isteği yeni olmasa da istek yakalanınca işler
-        val d = bekleyenDevam.takeUnless { mesajdan }
+        // Devam isteği url yeni olmasa da işler
+        val d = bekleyenDevam
         val devamEt = d != null && d == web.url
-        if (d != null) bekleyenDevam = null
-        if (devamEt) web.postDelayed({ if (!evde && videolar.sayi > 0 && d == web.url) oynat(videolar.sirali()[0]) }, 1500)
+        if (devamEt) {
+            bekleyenDevam = null
+            web.postDelayed({ if (!evde && videolar.sayi > 0 && d == web.url) { sayfayiDurdur(); oynat(videolar.sirali()[0]) } }, 1500)
+        }
         if (!yeni) return
         Log.i(TAG, "video bulundu: ${Uri.parse(v.url).host}"); videoYaz()
         if (ilk && !devamEt) bildir("TV'de oynat: OK'e basılı tut", 6000, true)
@@ -240,8 +243,12 @@ class MainActivity : Activity(), Ev.Isler {
         donus = null
     }
 
+    /** Çerçevelerdeki videoları durdurur; ana çerçeveyi [oynat] ayrıca durdurur. */
+    @SuppressLint("RequiresFeature")
+    private fun sayfayiDurdur() = durumlar.values.forEach { runCatching { it.yanit.postMessage("durdur") } }
+
     private fun oynat(v: Video, bas: Long = -1, geri: JavaScriptReplyProxy? = null) {
-        donus = geri
+        donus = geri; bekleyenDevam = null
         val sayfa = web.url.orEmpty(); val ad = web.title.orEmpty(); val ua = web.settings.userAgentString
         web.evaluateJavascript("(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause()});function m(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''}var v=document.querySelector('video[poster]');return {a:m('og:title'),r:m('og:image')||(v?v.poster:'')}})()") { c ->
             val j = runCatching { JSONObject(c) }.getOrDefault(JSONObject())
@@ -270,6 +277,7 @@ class MainActivity : Activity(), Ev.Isler {
             if (evde || !u.startsWith("http")) return
             if (gecmisiSil) { gecmisiSil = false; w.clearHistory() } // ana sayfadan yeni gidiş: eski sayfalar geride kalmasın
             if (!adres.hasFocus()) adres.setText(u); yildizYaz()
+            if (u != bekleyenDevam) bekleyenDevam = null
             videolar.adresDegisti(u, SystemClock.uptimeMillis()); durumAdres(u); videoYaz()
         }
         override fun onPageFinished(w: WebView, u: String) { if (!evde && u == w.url) { gecmis.ziyaret(u, w.title.orEmpty()); Log.i(TAG, "sayfa bitti, engellenen=$engellenen") } }
