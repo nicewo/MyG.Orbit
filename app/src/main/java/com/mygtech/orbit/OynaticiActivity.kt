@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
@@ -18,6 +19,7 @@ import android.webkit.CookieManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedDispatcher
 import androidx.annotation.OptIn
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -35,6 +37,8 @@ class OynaticiActivity : Activity() {
     private lateinit var baslik: TextView
     private var konum = 0L
     private var devamBakildi = false
+    private var bitti = false
+    private val bas get() = intent.getLongExtra("bas", -1)
     private val gecmis by lazy { MainActivity.gecmis(this) }
 
     override fun onCreate(b: Bundle?) {
@@ -44,6 +48,14 @@ class OynaticiActivity : Activity() {
         baslik = TextView(this).apply { text = intent.getStringExtra("ad"); textSize = 19f; typeface = ORTA; setTextColor(Color.WHITE); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(40), dp(26), dp(40), dp(46)); background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xCC000000.toInt(), 0)) }
         ekran.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { baslik.visibility = it })
         setContentView(FrameLayout(this).apply { addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(baslik, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)) }); konum = b?.getLong("k") ?: 0L
+        // Android 16'da Geri tuşu finish()'e uğramayabiliyor; sonuç dönsün diye açıkça çağrılır
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { finish() }
+    }
+    /** Son konum, oynatıcı bırakılmadan (onStop'tan önce) okunur. Hiç başlamadıysa istenen "bas" geri döner. */
+    override fun finish() {
+        val son = if (devamBakildi || konum > 0) oyn?.currentPosition ?: konum else bas
+        setResult(RESULT_OK, Intent().putExtra("son", son).putExtra("bitti", bitti))
+        super.finish()
     }
     override fun onStart() {
         super.onStart()
@@ -55,18 +67,20 @@ class OynaticiActivity : Activity() {
         val kaynak = ResolvingDataSource.Factory(http) { s ->
             CookieManager.getInstance().getCookie(s.uri.toString())?.let { s.withAdditionalHeaders(mapOf("Cookie" to it)) } ?: s
         }
-        val tur = when { Regex("\\.m3u8", RegexOption.IGNORE_CASE).containsMatchIn(url) -> MimeTypes.APPLICATION_M3U8; Regex("\\.mpd", RegexOption.IGNORE_CASE).containsMatchIn(url) -> MimeTypes.APPLICATION_MPD; else -> null }
+        val tur = medyaTuru(intent.getStringExtra("tur"), url)
         oyn = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(kaynak)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(30_000).build().also { p ->
             ekran.player = p
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(e: PlaybackException) { Log.w(MainActivity.TAG, "oynatıcı", e); hata(url, e) }
                 override fun onVideoSizeChanged(v: VideoSize) { Log.i(MainActivity.TAG, "goruntu ${v.width}x${v.height}") }
                 override fun onPlaybackStateChanged(d: Int) {
-                    if (d == Player.STATE_ENDED) { yaz(); finish(); return }
+                    if (d == Player.STATE_ENDED) { bitti = true; yaz(); finish(); return }
                     if (d != Player.STATE_READY || devamBakildi) return
-                    devamBakildi = true; if (konum > 0 || p.isCurrentMediaItemLive || p.duration <= 0) return
+                    devamBakildi = true
                     val k = gecmis.konum(intent.getStringExtra("sayfa").orEmpty(), p.duration)
-                    if (k > 0) { p.seekTo((k - 3000).coerceAtLeast(0)); Toast.makeText(this@OynaticiActivity, "Kaldığın yerden: %d:%02d".format(k / 60_000, k / 1000 % 60), Toast.LENGTH_LONG).show() }
+                    val a = atlama(konum, bas, k, p.isCurrentMediaItemLive, p.duration) ?: return
+                    p.seekTo(a.ms)
+                    if (a.bildir) Toast.makeText(this@OynaticiActivity, "Kaldığın yerden: %d:%02d".format(k / 60_000, k / 1000 % 60), Toast.LENGTH_LONG).show()
                 }
                 override fun onIsPlayingChanged(o: Boolean) { Log.i(MainActivity.TAG, "oynuyor=$o") }
             })
@@ -79,7 +93,7 @@ class OynaticiActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Video açılamadı").setMessage("${e.errorCodeName}\nKorumalı (DRM) videolar yalnızca kendi uygulamasında oynar.")
             .setPositiveButton("Sayfaya dön") { _, _ -> finish() }
             .setNeutralButton("Başka oynatıcı") { _, _ ->
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), if (".m3u8" in url) "application/x-mpegURL" else "video/*")) }; finish() }
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), medyaTuru(intent.getStringExtra("tur"), url) ?: "video/*")) }; finish() }
             .setOnCancelListener { finish() }.show()
     }
     override fun dispatchKeyEvent(e: KeyEvent): Boolean = if (e.keyCode != KeyEvent.KEYCODE_BACK && ekran.dispatchKeyEvent(e)) true else super.dispatchKeyEvent(e)

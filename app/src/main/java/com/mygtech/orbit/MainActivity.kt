@@ -187,13 +187,22 @@ class MainActivity : Activity(), Ev.Isler {
             val u = Uri.parse(v.url); "${i + 1}. ${u.lastPathSegment?.take(50)}  ·  ${u.host}"
         }.toTypedArray()) { _, i -> oynat(s[i]) }.show().listView.apply { isFocusableInTouchMode = true; requestFocusFromTouch(); setSelection(0) } // ilk OK hemen oynatsın
     }
-    private fun oynat(v: Video) {
+    /** Oynatıcıdan dönen son konum (ms); -1: bilinmiyor. */
+    private var sonKonum = -1L
+
+    override fun onActivityResult(istek: Int, sonuc: Int, veri: Intent?) {
+        super.onActivityResult(istek, sonuc, veri)
+        if (istek == OYNATICI && sonuc == RESULT_OK) sonKonum = veri?.getLongExtra("son", -1) ?: -1
+    }
+
+    private fun oynat(v: Video, bas: Long = -1) {
         val sayfa = web.url.orEmpty(); val ad = web.title.orEmpty(); val ua = web.settings.userAgentString
         web.evaluateJavascript("(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause()});function m(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''}var v=document.querySelector('video[poster]');return {a:m('og:title'),r:m('og:image')||(v?v.poster:'')}})()") { c ->
             val j = runCatching { JSONObject(c) }.getOrDefault(JSONObject())
-            startActivity(Intent(this, OynaticiActivity::class.java).putExtra("url", v.url).putExtra("ua", ua).putExtra("sayfa", sayfa)
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, OynaticiActivity::class.java).putExtra("url", v.url).putExtra("tur", v.tur).putExtra("bas", bas).putExtra("ua", ua).putExtra("sayfa", sayfa)
                 .putExtra("ad", sadeAd(j.optString("a").ifBlank { ad }).take(200)).putExtra("resim", j.optString("r").takeIf { it.startsWith("http") }.orEmpty().take(1000))
-                .putExtra("h", Bundle().apply { v.baslik.forEach { (k, d) -> putString(k, d) } }))
+                .putExtra("h", Bundle().apply { v.baslik.forEach { (k, d) -> putString(k, d) } }), OYNATICI)
         }
     }
 
@@ -337,6 +346,7 @@ class MainActivity : Activity(), Ev.Isler {
 
     companion object {
         const val TAG = "MYGORBIT"
+        private const val OYNATICI = 1
         val ZEMIN = Color.parseColor("#0A1122")
         val VIDEO = Regex("\\.(m3u8|mpd|mp4|webm|mkv|mov)(\\?|#|$)", RegexOption.IGNORE_CASE)
         fun gecmis(c: android.content.Context): Gecmis { val p = c.applicationContext.getSharedPreferences("gecmis", 0); return Gecmis({ p.getString(it, null) }, { k, v -> p.edit().putString(k, v).apply() }) }
