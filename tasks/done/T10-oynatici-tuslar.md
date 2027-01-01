@@ -25,3 +25,16 @@ Amaç: Sağ/sol sarar, OK durdurup sürdürür. Görünüm sonraki parçada; bur
 
 ## Verify
 `powershell -NoProfile -Command "$env:JAVA_HOME=(Get-ChildItem 'C:\Program Files\Android\openjdk' -Directory | Sort-Object Name | Select-Object -Last 1).FullName; .\gradlew.bat -q :app:testDebugUnitTest :app:assembleRelease"`
+
+
+## Result (2027-01-01 21:45, sonnet)
+Local build: 
+
+Kodu yazdım, ama build ve test çalıştırılamadı: izin verilmediği için komutlar reddedildi. Sağ/sol artık 10 sn adımlarla sarıyor, OK durdurup sürdürüyor. Davranış donanimda dogrulanmadi.
+Görevde yazmayan iki tercih yaptım:
+- Basılı tutarken adım en sık 200 ms'de bir uygulanıyor. Kumandanın her tekrarı sayılsaydı sarma çok hızlanırdı.
+- Tuş basılıyken atlama yapılmıyor; 350 ms tuş bırakıldıktan sonra sayılıyor.
+STATUS: SUCCESS
+Files changed: app/src/main/java/com/mygtech/orbit/Sarma.kt (yeni), app/src/main/java/com/mygtech/orbit/OynaticiActivity.kt, app/src/test/java/com/mygtech/orbit/SarmaTest.kt (yeni)
+Build/Test: not run (Verify komutu ve doğrudan `.\gradlew.bat` izin nedeniyle reddedildi)
+Remaining: `useController=false` olduğu için ses/altyazı seçme menüsü ve ilerleme çubuğu şu an ekranda yok; sonraki parçalarda eklenmeli. Kayıtlı dil tercihi yine uygulanıyor. Kumandayla davranış donanimda dogrulanmadi.

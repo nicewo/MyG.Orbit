@@ -9,11 +9,13 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.widget.FrameLayout
@@ -39,6 +41,7 @@ class OynaticiActivity : Activity() {
     private var konum = 0L
     private var devamBakildi = false
     private var bitti = false
+    private val sarma = Sarma()
     private val bas get() = intent.getLongExtra("bas", -1)
     private val gecmis by lazy { MainActivity.gecmis(this) }
     private val dil by lazy { getSharedPreferences("dil", 0) }
@@ -53,9 +56,8 @@ class OynaticiActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        ekran = PlayerView(this).apply { setShowNextButton(false); setShowPreviousButton(false); setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); controllerShowTimeoutMs = 3000 }
+        ekran = PlayerView(this).apply { useController = false; setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING) }
         baslik = TextView(this).apply { text = intent.getStringExtra("ad"); textSize = 19f; typeface = ORTA; setTextColor(Color.WHITE); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(40), dp(26), dp(40), dp(46)); background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xCC000000.toInt(), 0)) }
-        ekran.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { baslik.visibility = it })
         setContentView(FrameLayout(this).apply { addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(baslik, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)) }); konum = b?.getLong("k") ?: 0L
         // Android 16'da Geri tuşu finish()'e uğramayabiliyor; sonuç dönsün diye açıkça çağrılır
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { finish() }
@@ -77,7 +79,11 @@ class OynaticiActivity : Activity() {
             CookieManager.getInstance().getCookie(s.uri.toString())?.let { s.withAdditionalHeaders(mapOf("Cookie" to it)) } ?: s
         }
         val tur = medyaTuru(intent.getStringExtra("tur"), url)
-        oyn = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(kaynak)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(30_000).build().also { p ->
+        // Film adı ilk 4 sn ve duraklayınca görünür
+        val adSonu = SystemClock.uptimeMillis() + 4_000
+        baslik.visibility = View.VISIBLE
+        ekran.postDelayed({ if (oyn?.playWhenReady == true) baslik.visibility = View.GONE }, 4_000)
+        oyn = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(kaynak)).build().also { p ->
             ekran.player = p
             dilUygula(p)
             fun oge() = MediaItem.Builder().setUri(url).setMimeType(tur).setSubtitleConfigurations(yazilar.toList()).build()
@@ -101,6 +107,7 @@ class OynaticiActivity : Activity() {
                     p.seekTo(a.ms)
                     if (a.bildir) Toast.makeText(this@OynaticiActivity, "Kaldığın yerden: %d:%02d".format(k / 60_000, k / 1000 % 60), Toast.LENGTH_LONG).show()
                 }
+                override fun onPlayWhenReadyChanged(oynat: Boolean, neden: Int) { baslik.visibility = if (!oynat || SystemClock.uptimeMillis() < adSonu) View.VISIBLE else View.GONE }
                 override fun onIsPlayingChanged(o: Boolean) { Log.i(MainActivity.TAG, "oynuyor=$o") }
             })
             p.setMediaItem(oge(), konum)
@@ -132,7 +139,29 @@ class OynaticiActivity : Activity() {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), medyaTuru(intent.getStringExtra("tur"), url) ?: "video/*")) }; finish() }
             .setOnCancelListener { finish() }.show()
     }
-    override fun dispatchKeyEvent(e: KeyEvent): Boolean = if (e.keyCode != KeyEvent.KEYCODE_BACK && ekran.dispatchKeyEvent(e)) true else super.dispatchKeyEvent(e)
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val ilkBasis = e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> sarTusu(-1, e)
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> sarTusu(1, e)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
+                if (ilkBasis) oyn?.let { it.playWhenReady = !it.playWhenReady }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (ilkBasis) oyn?.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (ilkBasis) oyn?.pause()
+            KeyEvent.KEYCODE_MEDIA_STOP -> if (ilkBasis) finish()
+            else -> return super.dispatchKeyEvent(e)
+        }
+        return true
+    }
+    private fun sarTusu(yon: Int, e: KeyEvent) {
+        val p = oyn ?: return
+        val simdi = SystemClock.uptimeMillis()
+        // Kaldığın yere atlanmadan önce sarılmaz
+        if (e.action == KeyEvent.ACTION_DOWN) sarma.bas(yon, e.repeatCount > 0, simdi, p.currentPosition, p.duration, devamBakildi && p.isCurrentMediaItemSeekable && !p.isCurrentMediaItemLive)
+        else sarma.birak(simdi)
+        ekran.removeCallbacks(sar); ekran.postDelayed(sar, Sarma.BEKLEME)
+    }
+    private val sar = Runnable { sarma.uygula(SystemClock.uptimeMillis())?.let { oyn?.seekTo(it) } }
     /** Ana sayfadaki kart için görüntüden kare alınır; oynatıcı kapanırken yüzey gitmiş olabildiğinden ara ara yenilenir. */
     private val kareAl = object : Runnable { override fun run() {
         val y = ekran.videoSurfaceView as? SurfaceView; val p = oyn ?: return; val v = p.videoSize
@@ -141,6 +170,6 @@ class OynaticiActivity : Activity() {
         ekran.postDelayed(this, 15_000) } }
     private fun yaz() { val p = oyn ?: return; if (!devamBakildi || p.isCurrentMediaItemLive || p.duration <= 0) return
         gecmis.izlendi(Izlenen(intent.getStringExtra("sayfa").orEmpty(), intent.getStringExtra("ad").orEmpty(), intent.getStringExtra("resim").orEmpty(), p.currentPosition, p.duration)) }
-    override fun onStop() { ekran.removeCallbacks(kareAl); yaz(); oyn?.let { konum = it.currentPosition; it.release() }; oyn = null; ekran.player = null; super.onStop() }
+    override fun onStop() { ekran.removeCallbacks(kareAl); ekran.removeCallbacks(sar); sarma.sifirla();yaz(); oyn?.let { konum = it.currentPosition; it.release() }; oyn = null; ekran.player = null; super.onStop() }
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putLong("k", oyn?.currentPosition ?: konum) }
 }
