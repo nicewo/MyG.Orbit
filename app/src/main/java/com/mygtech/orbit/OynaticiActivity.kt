@@ -5,6 +5,9 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -32,8 +35,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
-@OptIn(UnstableApi::class)
-private val GORUNTU = listOf("Sığdır" to AspectRatioFrameLayout.RESIZE_MODE_FIT, "Doldur" to AspectRatioFrameLayout.RESIZE_MODE_FILL, "Kırp" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
 private val BOY = listOf("Küçük" to 0.04f, "Orta" to 0.0533f, "Büyük" to 0.07f)
 
 /** Yakalanan videoyu TV'nin donanım çözücüsüyle tam ekran oynatır. */
@@ -64,14 +65,20 @@ class OynaticiActivity : Activity() {
         arayuz = OynaticiArayuz(this, intent.getStringExtra("ad").orEmpty())
         arayuz.tiklandi = ::tikla
         sarma.dinleyici = arayuz::sarma
-        // Altyazı görüntü kutusundan çıkarılır: "Kırp"ta ekran dışında kalmasın
+        // Bantlar tam siyah: pencere, PlayerView ve shutter tema grisini göstermesin
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        ekran.setBackgroundColor(Color.BLACK); ekran.setShutterBackgroundColor(Color.BLACK)
+        // Boyut [goruntuBoyu] ile hesaplanır; FILL, görüntü kutusunun verilen ölçüde kalmasını sağlar
+        ekran.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+        ekran.addOnLayoutChangeListener { _, l, t, r, b2, el, et, er, eb -> if (r - l != er - el || b2 - t != eb - et) ekran.post(::boyutUygula) }
+        // Altyazı görüntü kutusundan çıkarılır: yakınlaştırınca ekran dışında kalmasın
         val yazi = ekran.subtitleView!!
         (yazi.parent as ViewGroup).removeView(yazi)
         yazi.setApplyEmbeddedStyles(false)
         yazi.setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, 0xFF101010.toInt(), null))
         arayuz.acikDegisti = { yazi.setBottomPaddingFraction(if (it) 0.22f else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION) }
         gorunumUygula()
-        setContentView(FrameLayout(this).apply { addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(yazi, FrameLayout.LayoutParams(-1, -1)); addView(arayuz, FrameLayout.LayoutParams(-1, -1)) }); konum = b?.getLong("k") ?: 0L
+        setContentView(FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(ekran, FrameLayout.LayoutParams(-1, -1)); addView(yazi, FrameLayout.LayoutParams(-1, -1)); addView(arayuz, FrameLayout.LayoutParams(-1, -1)) }); konum = b?.getLong("k") ?: 0L
         // Android 16'da Geri tuşu finish()'e uğramayabiliyor; sonuç dönsün diye açıkça çağrılır
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { geri() }
     }
@@ -80,14 +87,28 @@ class OynaticiActivity : Activity() {
     private fun geri() { if (arayuz.ayar.acik) arayuz.ayar.geri() else if (arayuz.acik && oyn?.playWhenReady == true) arayuz.kapat() else finish() }
     /** Kalıcı görüntü biçimi ve altyazı boyu. */
     private fun gorunumUygula() {
-        ekran.resizeMode = GORUNTU[dil.getInt("goruntu", 0)].second
+        boyutUygula()
         ekran.subtitleView?.setFractionalTextSize(BOY[dil.getInt("boy", 1)].second)
+    }
+    private fun goruntu() = goruntuOku(dil.all["goruntu"])
+    private fun goruntuSec(g: Goruntu) { dil.edit().putString("goruntu", g.name).apply(); boyutUygula() }
+    /** Yalnız görüntü kutusu ölçeklenir; altyazı ve arayüz ayrı katmanda kalır. */
+    private fun boyutUygula() {
+        val kutu = ekran.videoSurfaceView?.parent as? View ?: return
+        if (ekran.width <= 0 || ekran.height <= 0) return
+        val v = oyn?.videoSize ?: VideoSize.UNKNOWN
+        val (g, y) = goruntuBoyu(v.width, v.height, v.pixelWidthHeightRatio, ekran.width, ekran.height, goruntu())
+        val yer = kutu.layoutParams as FrameLayout.LayoutParams
+        if (yer.width == g && yer.height == y && yer.gravity == Gravity.CENTER) return
+        yer.width = g; yer.height = y; yer.gravity = Gravity.CENTER
+        kutu.layoutParams = yer
     }
     private fun ayarBasliklari(p: Player): List<Baslik> {
         fun kalici(ad: String, anahtar: String, adlar: List<String>, varsayilan: Int) = Baslik(ad, adlar.mapIndexed { i, y ->
             Secenek(y, dil.getInt(anahtar, varsayilan) == i) { dil.edit().putInt(anahtar, i).apply(); gorunumUygula() }
         })
-        return izBasliklari(p) + kalici("Görüntü", "goruntu", GORUNTU.map { it.first }, 0) + kalici("Altyazı boyu", "boy", BOY.map { it.first }, 1)
+        val boyut = Baslik("Görüntü", Goruntu.values().map { g -> Secenek(g.ad, goruntu() == g) { goruntuSec(g) } })
+        return izBasliklari(p) + boyut + kalici("Altyazı boyu", "boy", BOY.map { it.first }, 1)
     }
     private fun degistir() { oyn?.let { it.playWhenReady = !it.playWhenReady; arayuz.parla(it.playWhenReady) } }
     private fun tikla(oran: Float?) {
@@ -132,7 +153,7 @@ class OynaticiActivity : Activity() {
                 }
                 override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = dilKaydet(parameters)
                 override fun onTracksChanged(tracks: Tracks) = arayuz.ayar.tazele()
-                override fun onVideoSizeChanged(v: VideoSize) { Log.i(MainActivity.TAG, "goruntu ${v.width}x${v.height}") }
+                override fun onVideoSizeChanged(v: VideoSize) { Log.i(MainActivity.TAG, "goruntu ${v.width}x${v.height}"); boyutUygula() }
                 override fun onPlaybackStateChanged(d: Int) {
                     arayuz.yukleniyor(d == Player.STATE_BUFFERING)
                     if (d == Player.STATE_ENDED) { bitti = true; yaz(); finish(); return }
@@ -179,7 +200,10 @@ class OynaticiActivity : Activity() {
         val ilkBasis = e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
         if (arayuz.tus(e)) return true
         when (e.keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> if (ilkBasis) arayuz.ac()
+            KeyEvent.KEYCODE_DPAD_UP -> if (ilkBasis) {
+                if (arayuz.acik) goruntu().sonraki().let { goruntuSec(it); arayuz.bildir("Görüntü: ${it.ad}") }
+                arayuz.ac()
+            }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (ilkBasis && oyn != null) arayuz.ayarAc()
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> sarTusu(-1, e)
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> sarTusu(1, e)

@@ -15,7 +15,7 @@ Vestel Android TV için tarayıcı. Sayfadaki video akışını (m3u8, mpd, mp4,
 | --- | --- |
 | OK / Oynat-Duraklat | Oynat ya da duraklat |
 | Sol / Sağ, geri / ileri sarma | Sar (basılı tutunca hızlanır) |
-| Yukarı | Bilgi çubuğunu göster |
+| Yukarı | Bilgi çubuğunu göster; çubuk açıkken görüntü boyutunu değiştir (Sığdır, Yakınlaştır, Sinema, Uzat, Orijinal, 16:9, 4:3) |
 | Aşağı / MENU | Ayar paneli: altyazı, ses, kalite, hız, görüntü, altyazı boyu |
 | Panelde yukarı / aşağı, OK | Gez, seç |
 | Panelde Geri / sol | Bir üst düzey; en üstte paneli kapatır |

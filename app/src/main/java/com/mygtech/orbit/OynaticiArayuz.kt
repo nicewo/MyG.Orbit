@@ -54,6 +54,8 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
     private val duraklatSimge = SimgeCizim(Simge.DURAKLAT, dp(40))
     private val orta = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER; background = daire(0x99000000.toInt()); visibility = GONE }
     private val halka = TextView(c).apply { textSize = 22f; typeface = ORTA; setTextColor(Color.WHITE); gravity = Gravity.CENTER; background = daire(0x99000000.toInt()).apply { setStroke(dp(3), TURUNCU) }; visibility = GONE }
+    private val etiket = TextView(c).apply { textSize = 22f; typeface = ORTA; setTextColor(Color.WHITE); setPadding(dp(20), dp(10), dp(20), dp(10)); background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(0x99000000.toInt()) }; visibility = GONE }
+    private val etiketSil = Runnable { etiket.visibility = GONE }
     private val donen = Donen(c).apply { visibility = GONE }
     private val gizle = Runnable { if (oynuyor && !sariyor) kapat() }
     private val donenGoster = Runnable { donen.visibility = VISIBLE }
@@ -64,6 +66,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         addView(donen, LayoutParams(dp(56), dp(56), Gravity.CENTER))
         addView(orta, LayoutParams(dp(88), dp(88), Gravity.CENTER))
         addView(halka, LayoutParams(dp(112), dp(112), Gravity.CENTER_VERTICAL))
+        addView(etiket, LayoutParams(-2, -2, Gravity.CENTER))
         panel.visibility = INVISIBLE; panel.alpha = 0f
         addView(ayar, LayoutParams(dp(360), -1, Gravity.RIGHT))
     }
@@ -104,6 +107,13 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         orta.animate().alpha(0f).scaleX(1.4f).scaleY(1.4f).setDuration(500).withEndAction { orta.visibility = GONE }.start()
     }
 
+    /** Ortada 1,2 sn duran kısa yazı. */
+    fun bildir(metin: String) {
+        removeCallbacks(etiketSil)
+        etiket.text = metin; etiket.visibility = VISIBLE
+        postDelayed(etiketSil, 1_200)
+    }
+
     /** [Sarma.dinleyici] karşılığı. */
     fun sarma(hedef: Long, toplam: Long, suruyor: Boolean) {
         sariyor = suruyor
@@ -128,7 +138,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         if (!evet) donen.visibility = GONE else if (donen.visibility != VISIBLE) postDelayed(donenGoster, 500)
     }
 
-    fun durdur() { removeCallbacks(gizle); removeCallbacks(halkaSil); halka.visibility = GONE; yukleniyor(false); panel.dur(); ayar.kapat(); ayar.kaynak = { emptyList() }; oynatici = null }
+    fun durdur() { removeCallbacks(gizle); removeCallbacks(halkaSil); halka.visibility = GONE; removeCallbacks(etiketSil); etiket.visibility = GONE;yukleniyor(false); panel.dur(); ayar.kapat(); ayar.kaynak = { emptyList() }; oynatici = null }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE) ac()
@@ -165,6 +175,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         private val gecenBoya = yazi(18f, Color.WHITE, Paint.Align.LEFT)
         private val kalanBoya = yazi(18f, Color.WHITE, Paint.Align.RIGHT)
         private val balonBoya = yazi(18f, 0xFF0B1224.toInt(), Paint.Align.CENTER)
+        private val ipucuBoya = yazi(13f, 0x80FFFFFF.toInt(), Paint.Align.CENTER)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val ustBoya = Paint()
         private val altBoya = Paint()
@@ -243,6 +254,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
             k.drawText(baslik, kenarX, ust, baslikBoya)
             k.drawText(saat, w - kenarX, ust, saatBoya)
             k.drawText(bitis, w - kenarX, ust + dp(24), bitisBoya)
+            k.drawText("▲ Görüntü   ▼ Ayarlar", w / 2, height - dp(10).toFloat(), ipucuBoya)
             val taban = cubukY - (gecenBoya.ascent() + gecenBoya.descent()) / 2
             if (canli) {
                 p.color = TURUNCU; k.drawCircle(kenarX + dp(6), cubukY, dp(6).toFloat(), p)
