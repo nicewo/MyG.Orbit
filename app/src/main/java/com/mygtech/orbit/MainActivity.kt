@@ -3,47 +3,62 @@ package com.mygtech.orbit
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
 import android.os.SystemClock
-import android.text.Html
 import android.util.Log
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.*
 import android.widget.*
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.net.URLEncoder
+import kotlin.math.abs
 import kotlin.math.min
 
 /** Kumanda ve fareyle gezilen tarayıcı; sayfadaki video akışlarını yakalar, TV oynatıcısında açar. */
 @SuppressLint("SetJavaScriptEnabled", "SetTextI18n")
-class MainActivity : Activity() {
+class MainActivity : Activity(), Ev.Isler {
     data class Video(val url: String, val baslik: Map<String, String>)
 
     private lateinit var web: WebView
     private lateinit var adres: EditText
-    private lateinit var videoDugme: TextView
-    private lateinit var yildiz: TextView
+    private lateinit var videoDugme: Dugme
+    private lateinit var yildiz: Dugme
+    private lateinit var kalkan: Dugme
+    private lateinit var evDugme: Dugme
     private lateinit var kok: FrameLayout
     private lateinit var imlec: Imlec
+    private lateinit var cubuk: LinearLayout
+    private lateinit var hap: TextView
+    private lateinit var ilerleme: View
+    private lateinit var ev: Ev
     private val videolar = mutableListOf<Video>()
     private var tamEkran: View? = null
     private var tamEkranGeri: WebChromeClient.CustomViewCallback? = null
     private val ayar by lazy { getSharedPreferences("t", 0) }
+    private val gecmis by lazy { gecmis(this) }
+    private lateinit var engel: Engel
+    @Volatile private var engelAcik = true
+    private var engellenen = 0
+    private var gecmisiSil = false
+    private var bekleyenDevam: String? = null
+    private val evde get() = ev.visibility == View.VISIBLE
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        engel = Engel(assets.open("engel.txt").bufferedReader().use { it.readLines() }.asSequence())
         web = WebView(this).apply {
-            setBackgroundColor(ZEMIN); isFocusableInTouchMode = true
+            setBackgroundColor(ZEMIN); isFocusableInTouchMode = true; isLongClickable = false; setOnLongClickListener { true }; isHapticFeedbackEnabled = false
             settings.apply {
                 javaScriptEnabled = true; domStorageEnabled = true; useWideViewPort = true; loadWithOverviewMode = true
-                mediaPlaybackRequiresUserGesture = true; allowFileAccess = false; allowContentAccess = false
+                mediaPlaybackRequiresUserGesture = true; allowFileAccess = false; allowContentAccess = false; setSupportMultipleWindows(true)
                 // WebView izini sil: bazı siteler uygulama içi görünümü reddediyor
                 userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
             }
@@ -51,208 +66,269 @@ class MainActivity : Activity() {
             webViewClient = Istemci(); webChromeClient = Krom()
             setDownloadListener { url, _, _, mime, _ ->
                 if (mime?.startsWith("video") == true || videoMu(url)) { ekle(Video(url, emptyMap())); oynat(videolar.last { it.url == url }) }
-                else Toast.makeText(this@MainActivity, "Dosya indirme yok", Toast.LENGTH_SHORT).show()
+                else bildir("Dosya indirme yok")
             }
         }
         adres = EditText(this).apply {
-            setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 15f
-            imeOptions = EditorInfo.IME_ACTION_GO; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            setSelectAllOnFocus(true); arkaPlan(this)
+            setSingleLine(); hint = "Adres yaz ya da ara"; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt()); textSize = 14f; showSoftInputOnFocus = false
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSelectAllOnFocus(true); setPadding(dp(16), 0, dp(16), 0)
+            val boya = { background = kutu(dp(19), if (isFocused) 0xFF152C5C.toInt() else 0x1FFFFFFF, TURUNCU, if (isFocused) dp(2) else 0) }; boya(); setOnFocusChangeListener { _, _ -> boya() }
+            setOnClickListener { getSystemService(InputMethodManager::class.java).showSoftInput(this, 0) }
             setOnEditorActionListener { _, _, e -> if (e == null || e.action == KeyEvent.ACTION_DOWN) git(text.toString()); true }
         }
-        yildiz = dugme("☆") { yildizla() }
-        videoDugme = dugme("▶ Video yok") { videoSec() }
-        val cubuk = LinearLayout(this).apply {
-            setPadding(dp(8), dp(6), dp(8), dp(6)); setBackgroundColor(ZEMIN)
-            listOf(dugme("◀") { if (web.canGoBack()) web.goBack() }, dugme("⌂") { anaSayfa() }, dugme("⟳") { web.reload() }).forEach { addView(it, olcu()) }
-            addView(adres, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
-            addView(yildiz, olcu()); addView(videoDugme, olcu())
+        yildiz = Dugme(this, "", Simge.YILDIZ) { yildizla() }
+        kalkan = Dugme(this, "", Simge.KALKAN) { kalkanDegistir() }
+        videoDugme = Dugme(this, "Video yok", Simge.OYNAT) { videoSec() }
+        evDugme = Dugme(this, "", Simge.EV) { anaSayfa() }
+        cubuk = LinearLayout(this).apply {
+            setPadding(dp(24), dp(9), dp(24), dp(9)); gravity = Gravity.CENTER_VERTICAL; background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFA0A1122.toInt(), 0xEB0A1122.toInt()))
+            fun koy(v: View) = addView(v, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) })
+            koy(Dugme(context, "", Simge.GERI) { if (web.canGoBack()) web.goBack() else anaSayfa() }); koy(evDugme); koy(Dugme(context, "", Simge.YENILE) { web.reload() })
+            addView(adres, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(8) }); koy(kalkan); koy(yildiz); addView(videoDugme, LinearLayout.LayoutParams(-2, dp(38)))
         }
-        imlec = Imlec(this)
-        val alan = FrameLayout(this).apply { addView(web); addView(imlec) }
+        imlec = Imlec(this); ilerleme = View(this).apply { setBackgroundColor(TURUNCU); pivotX = 0f; alpha = 0f }
+        hap = TextView(this).apply { textSize = 15f; typeface = ORTA; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(dp(22), 0, dp(22), 0); alpha = 0f; elevation = dp(8).toFloat(); compoundDrawablePadding = dp(9) }
+        ev = Ev(this, gecmis, { favoriler().sorted().map { f -> Site(f.substringBefore("\n"), f.substringAfter("\n", f)) } }, { ayar.getStringSet("gizli", emptySet())!! }, this)
         kok = FrameLayout(this).apply {
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(cubuk, LinearLayout.LayoutParams(-1, dp(52))); addView(alan, LinearLayout.LayoutParams(-1, 0, 1f))
-            })
+            setBackgroundColor(ZEMIN); addView(web, FrameLayout.LayoutParams(-1, -1)); addView(cubuk, FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP)); addView(ilerleme, FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP))
+            addView(imlec, FrameLayout.LayoutParams(-1, -1)); addView(ev, FrameLayout.LayoutParams(-1, -1)); addView(hap, FrameLayout.LayoutParams(-2, dp(44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28) })
         }
         setContentView(kok)
         intent.data?.let { git(it.toString()) } ?: anaSayfa()
-        web.requestFocus()
         Guncelleyici.denetle(this)
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { git(it.toString()) } }
 
     // --- gezinme ---
-    private fun git(s: String) {
+    override fun git(s: String) {
         val t = s.trim(); if (t.isEmpty()) return
         val url = when {
             t.startsWith("http://", true) || t.startsWith("https://", true) -> t
             ' ' !in t && '.' in t -> "https://$t"
             else -> "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8")
         }
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(adres.windowToken, 0)
-        web.loadUrl(url); web.requestFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(kok.windowToken, 0)
+        if (evde) { gecmisiSil = true; web.visibility = View.VISIBLE; ev.kapa(); web.onResume() }
+        bekleyenDevam = null; web.loadUrl(url); web.requestFocus(); cubukGoster()
     }
+    override fun devam(v: Izlenen) { git(v.sayfa); bekleyenDevam = v.sayfa; bildir("Video hazır olunca kaldığın yerden açılacak", 5000) }
+    override fun favoriSil(u: String) { ayar.edit().putStringSet("fav", favoriler().apply { removeAll { it.substringBefore("\n") == u } }).apply() }
+    override fun hazirGizle(u: String) { ayar.edit().putStringSet("gizli", ayar.getStringSet("gizli", emptySet())!! + u).apply() }
+    override fun guncelle() = Guncelleyici.denetle(this, true)
     private fun favoriler(): MutableSet<String> = LinkedHashSet(ayar.getStringSet("fav", emptySet())!!)
+
     private fun anaSayfa() {
-        val k = { ad: String, u: String -> "<a href=\"${Html.escapeHtml(u)}\">${Html.escapeHtml(ad)}</a>" }
-        val hazir = listOf("Google" to "https://www.google.com", "TRT İzle" to "https://www.trtizle.com", "Vikipedi" to "https://tr.wikipedia.org", "Archive filmler" to "https://archive.org/details/feature_films")
-        val fav = favoriler().sorted().joinToString("") { f -> val (u, ad) = f.split("\n", limit = 2).let { it[0] to it.getOrElse(1) { _ -> it[0] } }; k(ad, u) }
-        web.loadDataWithBaseURL(null, """<html><head><meta charset=utf-8><meta name=viewport content="width=device-width"><style>
-            body{background:#14171c;color:#9aa4b2;font-family:sans-serif;padding:24px}h3{font-weight:500}
-            a{display:inline-block;width:190px;height:74px;line-height:74px;margin:6px;padding:0 10px;background:#2a303a;color:#fff;border-radius:12px;text-align:center;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-            a:hover,a:active{background:#1673d6}</style></head><body><h3>Siteler</h3>${hazir.joinToString("") { k(it.first, it.second) }}
-            <h3>Yıldızladıkların</h3>${fav.ifEmpty { "Bir sitedeyken ☆ düğmesine bas, buraya eklenir." }}</body></html>""", "text/html", "utf-8", null)
-        web.requestFocus()
+        dur(); web.stopLoading(); web.loadUrl("about:blank"); web.onPause(); videolar.clear(); videoYaz(); bekleyenDevam = null; imlec.gizle(); hap.animate().alpha(0f).start()
+        ev.ac(); ev.ara.requestFocus(); web.visibility = View.INVISIBLE; cubukGizle() // görünmeyen sayfa kumandayı kapmasın
     }
     private fun yildizla() {
         val u = web.url?.takeIf { it.startsWith("http") } ?: return
-        val f = favoriler(); if (!f.removeAll { it.substringBefore("\n") == u }) f.add(u + "\n" + (web.title ?: u))
-        ayar.edit().putStringSet("fav", f).apply(); yildizYaz()
+        val f = favoriler(); val vardi = f.removeAll { it.substringBefore("\n") == u }; if (!vardi) f.add(u + "\n" + (web.title ?: u))
+        ayar.edit().putStringSet("fav", f).apply(); yildizYaz(); bildir(if (vardi) "Yıldız kaldırıldı" else "Ana sayfaya eklendi")
     }
-    private fun yildizYaz() { yildiz.text = if (favoriler().any { it.substringBefore("\n") == web.url }) "★" else "☆" }
+    private fun yildizYaz() = yildiz.simge(if (favoriler().any { it.substringBefore("\n") == web.url }) Simge.YILDIZ_DOLU else Simge.YILDIZ)
+
+    // --- reklam engeli ---
+    private fun izinli() = ayar.getStringSet("reklamli", emptySet())!!
+    private fun kalkanYaz(u: String) { engelAcik = Engel.kokAlan(Uri.parse(u).host) !in izinli(); kalkan.simge(if (engelAcik) Simge.KALKAN else Simge.KALKAN_KAPALI) }
+    private fun kalkanDegistir() {
+        val u = web.url?.takeIf { it.startsWith("http") } ?: return; val k = Engel.kokAlan(Uri.parse(u).host)
+        val s = izinli(); ayar.edit().putStringSet("reklamli", if (k in s) s - k else s + k).apply(); kalkanYaz(u); web.reload()
+        bildir(if (engelAcik) "$k: reklam engeli açık" else "$k: reklam engeli kapalı")
+    }
+
+    // --- üst çubuk ve bildirim ---
+    private val cubukKapa = Runnable { if (!cubuk.hasFocus()) cubuk.animate().translationY(-cubuk.height.toFloat()).setDuration(220).start() else cubukGoster() }
+    private fun cubukGoster(sure: Long = 3500) { cubuk.animate().translationY(0f).setDuration(160).start(); cubuk.removeCallbacks(cubukKapa); cubuk.postDelayed(cubukKapa, sure) }
+    private fun cubukGizle() { cubuk.removeCallbacks(cubukKapa); cubuk.animate().translationY(-cubuk.height.toFloat()).setDuration(160).start() }
+    private val hapKapa = Runnable { hap.animate().alpha(0f).setDuration(250).start() }
+    private fun bildir(s: String, sure: Long = 2600, video: Boolean = false) {
+        hap.text = s; hap.background = kutu(hap.dp(22), if (video) 0xF2E8650A.toInt() else 0xF2182744.toInt(), 0x40FFFFFF, 2); hap.setCompoundDrawablesWithIntrinsicBounds(if (video) SimgeCizim(Simge.OYNAT, hap.dp(18)) else null, null, null, null)
+        hap.animate().alpha(1f).setDuration(160).start(); hap.removeCallbacks(hapKapa); hap.postDelayed(hapKapa, sure)
+    }
 
     // --- video yakalama ---
     private fun videoMu(u: String) = VIDEO.containsMatchIn(u)
+    private fun sirali() = videolar.sortedBy { if (AKIS.containsMatchIn(it.url)) 0 else 1 } // ana akış listeleri (m3u8/mpd) düz dosyalardan önce; aynı türde ilk istek genelde ana listedir
     private fun ekle(v: Video) {
         if (videolar.any { it.url == v.url }) return
         if (videolar.size >= 12) videolar.removeAt(videolar.size - 1)
         videolar.add(v); Log.i(TAG, "video bulundu: ${Uri.parse(v.url).host}"); videoYaz()
+        if (videolar.size == 1) { val d = bekleyenDevam; bekleyenDevam = null
+            if (d != null && d == web.url) web.postDelayed({ if (!evde && videolar.isNotEmpty() && d == web.url) oynat(sirali()[0]) }, 1500)
+            else bildir("TV'de oynat: OK'e basılı tut", 6000, true) }
     }
-    private fun videoYaz() {
-        val n = videolar.size
-        videoDugme.text = if (n == 0) "▶ Video yok" else "▶ TV'de oynat ($n)"
-        videoDugme.tag = n > 0; arkaPlan(videoDugme)
-    }
+    private fun videoYaz() { val n = videolar.size; videoDugme.text = if (n == 0) "Video yok" else "TV'de oynat" + if (n > 1) " ($n)" else ""; videoDugme.vurgulu = n > 0 }
     private fun videoSec() {
-        if (videolar.isEmpty()) { Toast.makeText(this, "Önce sayfadaki videoyu başlat", Toast.LENGTH_SHORT).show(); return }
-        // Ana akış listeleri (m3u8/mpd) düz dosyalardan önce; aynı türde ilk istek genelde ana listedir
-        val s = videolar.sortedBy { if (AKIS.containsMatchIn(it.url)) 0 else 1 }
-        if (s.size == 1) { oynat(s[0]); return }
+        if (evde) return
+        if (videolar.isEmpty()) { bildir("Önce sayfadaki videoyu başlat"); return }
+        val s = sirali(); if (s.size == 1) { oynat(s[0]); return }
         AlertDialog.Builder(this).setTitle("Hangi video?").setItems(s.mapIndexed { i, v ->
             val u = Uri.parse(v.url); "${i + 1}. ${u.lastPathSegment?.take(50)}  ·  ${u.host}"
         }.toTypedArray()) { _, i -> oynat(s[i]) }.show().listView.apply { isFocusableInTouchMode = true; requestFocusFromTouch(); setSelection(0) } // ilk OK hemen oynatsın
     }
     private fun oynat(v: Video) {
-        web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(v){v.pause()})", null)
-        startActivity(Intent(this, OynaticiActivity::class.java).putExtra("url", v.url).putExtra("baslik", web.title)
-            .putExtra("ua", web.settings.userAgentString)
-            .putExtra("h", Bundle().apply { v.baslik.forEach { (k, d) -> putString(k, d) } }))
+        val sayfa = web.url.orEmpty(); val ad = web.title.orEmpty(); val ua = web.settings.userAgentString
+        web.evaluateJavascript("(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause()});function m(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''}var v=document.querySelector('video[poster]');return {a:m('og:title'),r:m('og:image')||(v?v.poster:'')}})()") { c ->
+            val j = runCatching { JSONObject(c) }.getOrDefault(JSONObject())
+            startActivity(Intent(this, OynaticiActivity::class.java).putExtra("url", v.url).putExtra("ua", ua).putExtra("sayfa", sayfa)
+                .putExtra("ad", sadeAd(j.optString("a").ifBlank { ad }).take(200)).putExtra("resim", j.optString("r").takeIf { it.startsWith("http") }.orEmpty().take(1000))
+                .putExtra("h", Bundle().apply { v.baslik.forEach { (k, d) -> putString(k, d) } }))
+        }
     }
+
+    /** "Film adı | Site" gibi başlıklardan site adını atar. */
+    private fun sadeAd(s: String) = s.split(" | ", " : Free Download").first().trim().ifEmpty { s }
 
     private inner class Istemci : WebViewClient() {
         override fun shouldInterceptRequest(w: WebView, r: WebResourceRequest): WebResourceResponse? {
+            if (r.isForMainFrame) return null
+            if (engelAcik && engel.reklamMi(r.url.host)) { engellenen++; return WebResourceResponse("text/plain", "utf-8", 204, "No Content", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0))) }
             val u = r.url.toString()
-            if (!r.isForMainFrame && u.startsWith("http") && videoMu(u)) {
+            if (u.startsWith("http") && videoMu(u)) {
                 val h = r.requestHeaders.filterKeys { it.equals("Referer", true) || it.equals("Origin", true) }
                 runOnUiThread { ekle(Video(u, h)) }
             }
             return null
         }
-        override fun shouldOverrideUrlLoading(w: WebView, r: WebResourceRequest) = r.url.scheme !in setOf("http", "https") // uygulama açtırma
-        override fun onPageStarted(w: WebView, u: String, f: Bitmap?) { videolar.clear(); videoYaz(); adres.setText(if (u.startsWith("http")) u else ""); yildizYaz() }
-        override fun doUpdateVisitedHistory(w: WebView, u: String, r: Boolean) { if (!adres.hasFocus()) adres.setText(if (u.startsWith("http")) u else ""); yildizYaz() }
+        override fun shouldOverrideUrlLoading(w: WebView, r: WebResourceRequest): Boolean {
+            if (r.url.scheme !in setOf("http", "https")) return true // uygulama açtırma
+            if (r.isForMainFrame && engelAcik && engel.reklamMi(r.url.host)) { bildir("Reklam sayfası engellendi"); return true }
+            return false
+        }
+        override fun onPageStarted(w: WebView, u: String, f: Bitmap?) {
+            if (evde || !u.startsWith("http")) return
+            videolar.clear(); videoYaz(); engellenen = 0; adres.setText(u); yildizYaz(); kalkanYaz(u); cubukGoster()
+        }
+        override fun doUpdateVisitedHistory(w: WebView, u: String, r: Boolean) {
+            if (evde || !u.startsWith("http")) return
+            if (gecmisiSil) { gecmisiSil = false; w.clearHistory() } // ana sayfadan yeni gidiş: eski sayfalar geride kalmasın
+            if (!adres.hasFocus()) adres.setText(u); yildizYaz()
+        }
+        override fun onPageFinished(w: WebView, u: String) { if (!evde && u == w.url) { gecmis.ziyaret(u, w.title.orEmpty()); Log.i(TAG, "sayfa bitti, engellenen=$engellenen") } }
         override fun onRenderProcessGone(w: WebView, d: RenderProcessGoneDetail): Boolean {
             // Bellek bitince sayfa süreci ölür; uygulama çökmesin, yeniden açılsın
             Toast.makeText(this@MainActivity, "Sayfa belleği doldu, yeniden açılıyor", Toast.LENGTH_LONG).show(); recreate(); return true
         }
     }
     private inner class Krom : WebChromeClient() {
-        override fun onShowCustomView(v: View, c: CustomViewCallback) { tamEkran = v; tamEkranGeri = c; kok.addView(v, FrameLayout.LayoutParams(-1, -1)) }
+        override fun onProgressChanged(w: WebView, n: Int) { if (evde) return; ilerleme.scaleX = n / 100f; ilerleme.animate().alpha(if (n in 1..99) 1f else 0f).setDuration(if (n < 100) 80 else 400).start() }
+        override fun onReceivedIcon(w: WebView, b: Bitmap) { Uri.parse(w.url ?: return).host?.let { Resimler.simgeKaydet(this@MainActivity, it, b) } }
+        override fun onShowCustomView(v: View, c: CustomViewCallback) { dur(); imlec.gizle(); tamEkran = v; tamEkranGeri = c; kok.addView(v, FrameLayout.LayoutParams(-1, -1)) }
         override fun onHideCustomView() { tamEkran?.let { kok.removeView(it) }; tamEkran = null; tamEkranGeri = null; web.requestFocus() }
         override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        /** Yeni pencere: gerçek bağlantılar aynı ekranda açılır, kendiliğinden fırlayan pencereler açılmaz. */
+        override fun onCreateWindow(w: WebView, iletisim: Boolean, dokundu: Boolean, m: Message): Boolean {
+            val t = w.hitTestResult; val hedef = t.extra.takeIf { t.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }; val resim = t.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            if (!dokundu) { bildir("Açılır pencere engellendi"); return false }
+            val gecici = WebView(this@MainActivity)
+            gecici.webViewClient = object : WebViewClient() {
+                private var bitti = false
+                private fun karar(u: Uri) { if (bitti) return; bitti = true
+                    val h = Engel.kokAlan(u.host); val ayni = h == Engel.kokAlan(Uri.parse(web.url.orEmpty()).host)
+                    if (u.scheme in setOf("http", "https") && !(engelAcik && engel.reklamMi(u.host)) && (!engelAcik || ayni || resim || hedef != null && Engel.kokAlan(Uri.parse(hedef).host) == h)) web.loadUrl(u.toString()) else bildir("Açılır pencere engellendi")
+                    web.post { gecici.destroy() } }
+                override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { karar(r.url); return true }
+                override fun onPageStarted(v: WebView, u: String, f: Bitmap?) { if (u != "about:blank") { v.stopLoading(); karar(Uri.parse(u)) } }
+            }
+            (m.obj as WebView.WebViewTransport).webView = gecici; m.sendToTarget(); return true
+        }
     }
 
-    // --- kumanda: yön tuşları imleci gezdirir ---
+    // --- kumanda: yön tuşları imleci gezdirir, basılı tutunca hızlanır ---
+    private var yonX = 0; private var yonY = 0; private var yonBas = 0L; private var sonKare = 0L; private var hareket = false
+    private val kare = object : Choreographer.FrameCallback {
+        override fun doFrame(ns: Long) {
+            if (!hareket) return
+            val t = SystemClock.uptimeMillis(); val dt = min((t - sonKare) / 1000f, 0.05f); sonKare = t; val basili = (t - yonBas) / 1000f
+            if (basili > 0.14f) { val hiz = min(200f + 850f * basili, 1000f) * resources.displayMetrics.density * dt; ilerlet(yonX * hiz, yonY * hiz) }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    private fun ilerlet(dx: Float, dy: Float) {
+        val artan = imlec.tasi(dx, dy)
+        if (abs(artan) > 0.5f) kaydir(-artan / (64 * resources.displayMetrics.density)) else uzerinde()
+    }
+    private fun yon(x: Int, y: Int, e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_UP) { if (x != 0) yonX = 0; if (y != 0) yonY = 0; if (yonX == 0 && yonY == 0) dur(); return true }
+        if (e.repeatCount > 0) return true
+        if (y < 0 && imlec.iy <= 0f && imlec.acik && !web.canScrollVertically(-1) || y < 0 && !imlec.acik && !web.canScrollVertically(-1) && cubuk.translationY == 0f) { cubukGoster(); evDugme.requestFocus(); dur(); return true }
+        if (cubuk.translationY == 0f && y > 0) cubukGizle()
+        if (x != 0) yonX = x; if (y != 0) yonY = y; yonBas = SystemClock.uptimeMillis(); val a = 12 * resources.displayMetrics.density; ilerlet(x * a, y * a)
+        if (!hareket) { hareket = true; sonKare = SystemClock.uptimeMillis(); Choreographer.getInstance().postFrameCallback(kare) }
+        return true
+    }
+    private fun dur() { hareket = false; yonX = 0; yonY = 0 }
+
+    private var uzunOldu = false
+    private val uzunBas = Runnable { uzunOldu = true; dokun(MotionEvent.ACTION_CANCEL); if (videolar.isNotEmpty()) videoSec() else { cubukGoster(); evDugme.requestFocus() } }
+    private var geriUzun = false
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val bas = e.action == KeyEvent.ACTION_DOWN
         when (e.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY -> { if (bas && e.repeatCount == 0) videoSec(); return true }
-            KeyEvent.KEYCODE_BACK -> if (!bas) { geri(); return true } else return true
+            KeyEvent.KEYCODE_MENU -> { if (bas && !evde) { cubukGoster(); evDugme.requestFocus() }; return true }
+            KeyEvent.KEYCODE_BACK -> {
+                if (bas) { if (e.repeatCount == 0) geriUzun = false; if (e.repeatCount > 0 && e.eventTime - e.downTime > 600 && !geriUzun && !evde) { geriUzun = true; tamEkranGeri?.onCustomViewHidden(); anaSayfa() } }
+                else if (!geriUzun) geri()
+                return true
+            }
         }
-        if (!web.hasFocus() || tamEkran != null) return super.dispatchKeyEvent(e)
-        val adim = dp(6) + min(e.repeatCount, 20) * dp(1)
+        if (evde || tamEkran != null) return super.dispatchKeyEvent(e)
+        if (!web.hasFocus()) { if (cubuk.hasFocus()) { if (bas && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) { web.requestFocus(); cubukGizle(); imlec.goster(); return true }; cubukGoster() }; return super.dispatchKeyEvent(e) }
         when (e.keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> { if (bas && !imlec.tasi(0, -adim)) { if (e.repeatCount == 0 && !web.canScrollVertically(-1)) adres.requestFocus() else kaydir(1f) } }
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (bas && !imlec.tasi(0, adim)) kaydir(-1f)
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (bas) imlec.tasi(-adim, 0)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (bas) imlec.tasi(adim, 0)
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!imlec.acik) return super.dispatchKeyEvent(e) else if (e.repeatCount == 0) tikla(bas)
-            else -> return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_DPAD_UP -> return yon(0, -1, e)
+            KeyEvent.KEYCODE_DPAD_DOWN -> return yon(0, 1, e)
+            KeyEvent.KEYCODE_DPAD_LEFT -> return yon(-1, 0, e)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> return yon(1, 0, e)
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (bas) web.pageUp(false); return true }
+            KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (bas) web.pageDown(false); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (e.keyCode == KeyEvent.KEYCODE_ENTER && !imlec.acik && getSystemService(InputMethodManager::class.java).isAcceptingText) return super.dispatchKeyEvent(e) // klavyeyle form doldururken
+                if (bas && e.repeatCount == 0) { imlec.goster(); imlec.bas(); uzunOldu = false; dokun(MotionEvent.ACTION_DOWN); web.postDelayed(uzunBas, 600) }
+                else if (!bas) { web.removeCallbacks(uzunBas); if (!uzunOldu) dokun(MotionEvent.ACTION_UP) }
+                return true
+            }
         }
-        return true
+        return super.dispatchKeyEvent(e)
     }
     private var basma = 0L
-    private fun tikla(bas: Boolean) {
-        val t = SystemClock.uptimeMillis(); if (bas) basma = t
-        MotionEvent.obtain(basma, t, if (bas) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP, imlec.ix, imlec.iy, 0).let {
-            it.source = InputDevice.SOURCE_TOUCHSCREEN; web.dispatchTouchEvent(it); it.recycle() }
+    private fun dokun(tur: Int) {
+        val t = SystemClock.uptimeMillis(); if (tur == MotionEvent.ACTION_DOWN) basma = t
+        MotionEvent.obtain(basma, t, tur, imlec.ix, imlec.iy, 0).let { it.source = InputDevice.SOURCE_TOUCHSCREEN; web.dispatchTouchEvent(it); it.recycle() }
     }
-    private fun kaydir(y: Float) {
+    private fun fare(tur: Int, kaydirma: Float) {
         val t = SystemClock.uptimeMillis()
         val p = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
-        val c = MotionEvent.PointerCoords().apply { x = imlec.ix; this.y = imlec.iy; setAxisValue(MotionEvent.AXIS_VSCROLL, y) }
-        MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 1, arrayOf(p), arrayOf(c), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0).let { web.dispatchGenericMotionEvent(it); it.recycle() }
+        val c = MotionEvent.PointerCoords().apply { x = imlec.ix; this.y = imlec.iy; setAxisValue(MotionEvent.AXIS_VSCROLL, kaydirma) }
+        MotionEvent.obtain(t, t, tur, 1, arrayOf(p), arrayOf(c), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0).let { web.dispatchGenericMotionEvent(it); it.recycle() }
     }
-    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean { if (e.action == MotionEvent.ACTION_HOVER_MOVE) imlec.gizle(); return super.dispatchGenericMotionEvent(e) }
+    private fun kaydir(y: Float) = fare(MotionEvent.ACTION_SCROLL, y)
+    private fun uzerinde() = fare(MotionEvent.ACTION_HOVER_MOVE, 0f) // imlecin altındaki bağlantı parlasın, menüler açılsın
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean { if (e.action == MotionEvent.ACTION_HOVER_MOVE) { imlec.gizle(); if (!evde && e.y < 4) cubukGoster() }; return super.dispatchGenericMotionEvent(e) }
     private var sonGeri = 0L
     private fun geri() {
         when {
             tamEkran != null -> tamEkranGeri?.onCustomViewHidden()
+            evde -> if (SystemClock.uptimeMillis() - sonGeri < 2500) finish() else { sonGeri = SystemClock.uptimeMillis(); bildir("Çıkmak için bir daha bas", 2500) }
+            cubuk.hasFocus() -> { web.requestFocus(); cubukGizle() }
             web.canGoBack() -> web.goBack()
-            SystemClock.uptimeMillis() - sonGeri < 2500 -> finish()
-            else -> { sonGeri = SystemClock.uptimeMillis(); Toast.makeText(this, "Çıkmak için bir daha bas", Toast.LENGTH_SHORT).show() }
+            else -> anaSayfa()
         }
     }
 
-    override fun onPause() { web.onPause(); super.onPause() }
-    override fun onResume() { super.onResume(); web.onResume() }
+    override fun onWindowFocusChanged(o: Boolean) { super.onWindowFocusChanged(o); if (!o) { dur(); web.removeCallbacks(uzunBas) } }
+    override fun onPause() { dur(); web.onPause(); ev.canli(false); super.onPause() }
+    override fun onResume() { super.onResume(); if (evde) { ev.doldur(); ev.canli(true); ev.ara.requestFocus() } else web.onResume() }
     override fun onDestroy() { (web.parent as? ViewGroup)?.removeView(web); web.destroy(); super.onDestroy() }
-
-    // --- görünüm ---
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun olcu() = LinearLayout.LayoutParams(-2, -1).apply { marginEnd = dp(4) }
-    private fun arkaPlan(v: View) {
-        val r = if (v.isFocused) MAVI else if (v.tag == true) TURUNCU else PANEL
-        v.background = GradientDrawable().apply { setColor(r); cornerRadius = dp(10).toFloat() }
-        v.setPadding(dp(14), 0, dp(14), 0)
-    }
-    private fun dugme(ad: String, f: () -> Unit) = TextView(this).apply {
-        text = ad; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 15f; isFocusable = true; arkaPlan(this)
-        setOnFocusChangeListener { v, _ -> arkaPlan(v) }; setOnClickListener { f() }
-    }
 
     companion object {
         const val TAG = "MYGORBIT"
-        val ZEMIN = Color.parseColor("#14171C"); val PANEL = Color.parseColor("#2A303A")
-        val MAVI = Color.parseColor("#1673D6"); val TURUNCU = Color.parseColor("#D9621A")
+        val ZEMIN = Color.parseColor("#0A1122")
         val AKIS = Regex("\\.(m3u8|mpd)(\\?|#|$|/)", RegexOption.IGNORE_CASE)
         val VIDEO = Regex("\\.(m3u8|mpd|mp4|webm|mkv|mov)(\\?|#|$)", RegexOption.IGNORE_CASE)
-    }
-}
-
-/** Kumanda imleci; 6 sn kullanılmazsa gizlenir. */
-class Imlec(c: Context) : View(c) {
-    var ix = -1f; private set
-    var iy = -1f; private set
-    var acik = false; private set
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val y by lazy { Path().apply { moveTo(0f, 0f); lineTo(0f, 20f); lineTo(5.5f, 15.5f); lineTo(9f, 23f); lineTo(12f, 21.5f); lineTo(8.7f, 14.3f); lineTo(15f, 14f); close() } }
-    private val kapa = Runnable { gizle() }
-    init { isClickable = false; isFocusable = false; alpha = 0f }
-    fun gizle() { if (acik) { acik = false; alpha = 0f } }
-    /** Kenara dayandıysa false döner (sayfa kaydırılır). */
-    fun tasi(dx: Int, dy: Int): Boolean {
-        if (ix < 0) { ix = width / 2f; iy = height / 2f }
-        acik = true; alpha = 1f; removeCallbacks(kapa); postDelayed(kapa, 6000)
-        val ex = ix; val ey = iy
-        ix = (ix + dx).coerceIn(0f, width - 1f); iy = (iy + dy).coerceIn(0f, height - 1f); invalidate()
-        return ix != ex || iy != ey
-    }
-    override fun onDraw(k: Canvas) {
-        val o = resources.displayMetrics.density; k.translate(ix, iy); k.scale(o, o)
-        p.style = Paint.Style.FILL; p.color = Color.WHITE; k.drawPath(y, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f; p.color = Color.BLACK; k.drawPath(y, p)
+        fun gecmis(c: android.content.Context): Gecmis { val p = c.applicationContext.getSharedPreferences("gecmis", 0); return Gecmis({ p.getString(it, null) }, { k, v -> p.edit().putString(k, v).apply() }) }
     }
 }
