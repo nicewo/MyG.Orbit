@@ -134,5 +134,63 @@
     }
     document.addEventListener('loadstart', video, true);
     document.addEventListener('play', video, true);
+
+    // Bu çerçevedeki en büyük görünen videonun durumu; "Oynatıcıda devam et" bunu kullanır.
+    var korumali = new WeakSet();
+    var izlenen = null;
+
+    function enBuyuk() {
+      var en = null;
+      var alan = 0;
+      var l = document.querySelectorAll('video');
+      for (var i = 0; i < l.length; i++) {
+        var r = l[i].getBoundingClientRect();
+        var a = r.width * r.height;
+        if (a > alan && (l[i].currentSrc || l[i].src) && getComputedStyle(l[i]).visibility !== 'hidden') { en = l[i]; alan = a; }
+      }
+      return en;
+    }
+
+    function yok() { kopru.postMessage(JSON.stringify({ k: 'yok', c: c })); }
+
+    function durum() {
+      try {
+        var v = enBuyuk();
+        if (!v) {
+          if (izlenen) { izlenen = null; yok(); }
+          return;
+        }
+        izlenen = v;
+        var src = v.currentSrc || v.src;
+        var sure = v.duration;
+        kopru.postMessage(JSON.stringify({
+          k: 'durum', c: c, t: v.currentTime || 0,
+          sure: sure === Infinity ? -1 : sure || 0,
+          oynuyor: !v.paused && !v.ended,
+          src: src.length > 4000 ? '' : src,
+          drm: korumali.has(v) || !!v.mediaKeys
+        }));
+      } catch (e) {}
+    }
+
+    ['play', 'pause', 'seeked'].forEach(function (ad) { document.addEventListener(ad, durum, true); });
+    document.addEventListener('emptied', function (o) { korumali.delete(o.target); durum(); }, true);
+    document.addEventListener('encrypted', function (o) { korumali.add(o.target); durum(); }, true);
+    window.addEventListener('pagehide', function () { try { if (izlenen) yok(); } catch (e) {} });
+    setInterval(durum, 1000);
+
+    kopru.onmessage = function (o) {
+      try {
+        if (!izlenen) return;
+        var komut = String(o.data);
+        if (komut === 'durdur') izlenen.pause();
+        else if (komut.indexOf('git:') === 0) {
+          var sn = Number(komut.slice(4));
+          if (!isFinite(sn) || sn < 0) return;
+          izlenen.pause();
+          izlenen.currentTime = sn;
+        }
+      } catch (e) {}
+    };
   } catch (e) {}
 })();

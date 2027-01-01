@@ -24,6 +24,30 @@ class DinleyiciTest {
         assertNull(Dinleyici.coz(m("https://x/" + "a".repeat(3991))))
     }
 
+    private fun d(src: String, sure: String = "60", drm: Boolean = false) =
+        """{"k":"durum","c":"ab12","t":12.5,"sure":$sure,"oynuyor":true,"src":"$src","drm":$drm}"""
+
+    @Test fun esleme() {
+        val liste = listOf(Video("https://x/genel", emptyMap()), Video("https://x/cerceve", emptyMap(), cerceve = "ab12"))
+        fun esle(src: String, l: List<Video> = liste) = Dinleyici.esle(Dinleyici.durumCoz(d(src))!!, l)?.url
+        assertEquals("https://x/v.mp4", esle("https://x/v.mp4"))
+        assertEquals("https://x/cerceve", esle("blob:https://x/1"))
+        assertEquals("https://x/genel", esle("blob:https://x/1", liste.take(1)))
+        assertNull(esle("blob:https://x/1", emptyList()))
+    }
+
+    @Test fun drmVeCanli() {
+        assertTrue(Dinleyici.durumCoz(d("blob:a", drm = true))!!.drm)
+        assertEquals(Durum("ab12", 12.5, -1.0, true, "blob:a", false), Dinleyici.durumCoz(d("blob:a", "-1")))
+    }
+
+    @Test fun bozukDurum() {
+        listOf(null, "{bozuk", m("https://x"), d("a", "null"), d("a", "\"60\""), d("a").replace("12.5", "-3"),
+            d("a").replace("\"c\":\"ab12\",", ""), d("a").replace("true", "1"), d("a".repeat(4001))).forEach { assertNull(it, Dinleyici.durumCoz(it)) }
+        assertEquals("ab12", Dinleyici.yokCoz("""{"k":"yok","c":"ab12"}"""))
+        assertNull(Dinleyici.yokCoz(d("a")))
+    }
+
     @Test fun basliklar() {
         val b = Basliklar(2)
         b.koy("a", mapOf("Referer" to "r", "Accept" to "*")); b.koy("b", mapOf("Origin" to "o"))
