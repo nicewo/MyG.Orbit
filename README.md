@@ -9,4 +9,19 @@ Vestel Android TV için tarayıcı. Sayfadaki video akışını (m3u8, mpd, mp4,
 - DRM korumalı yayınlar (Netflix vb.) oynamaz; blob/MSE ile parça parça gelen siteler (YouTube) yalnızca sayfa içinde oynar.
 - Çerezler her adrese kendi alan adına göre eklenir; `intent://` bağlantıları engellidir.
 
+## Oynatıcı tuşları
+
+| Tuş | İşlev |
+| --- | --- |
+| OK / Oynat-Duraklat | Oynat ya da duraklat |
+| Sol / Sağ, geri / ileri sarma | Sar (basılı tutunca hızlanır) |
+| Yukarı | Bilgi çubuğunu göster |
+| Aşağı / MENU | Ayar paneli: altyazı, ses, kalite, hız, görüntü, altyazı boyu |
+| Panelde yukarı / aşağı, OK | Gez, seç |
+| Panelde Geri / sol | Bir üst düzey; en üstte paneli kapatır |
+| Geri | Bilgi çubuğunu gizle, sonra çık |
+| Durdur | Çık |
+
+Ses ve altyazı dili, altyazı boyu ve görüntü biçimi hatırlanır; hız ve kalite her videoda sıfırlanır.
+
 `main`'e gönderilen her değişiklik GitHub Actions'ta derlenip imzalanır ve Release olarak yayınlanır; uygulama açılışta yeni sürümü sorar.

@@ -8,6 +8,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -42,6 +43,11 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
     var acik = false; private set
     private var oynuyor = false
     private var sariyor = false
+    /** Bilgi arayüzü açılıp kapandıkça çağrılır (altyazı yer değiştirir). */
+    var acikDegisti: ((Boolean) -> Unit)? = null
+    /** Sağdaki ayar paneli. */
+    val ayar = OynaticiPanel(c)
+    private var yutulan = 0
 
     private val panel = Panel(c, ad)
     private val oynatSimge = SimgeCizim(Simge.OYNAT, dp(40))
@@ -59,19 +65,33 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         addView(orta, LayoutParams(dp(88), dp(88), Gravity.CENTER))
         addView(halka, LayoutParams(dp(112), dp(112), Gravity.CENTER_VERTICAL))
         panel.visibility = INVISIBLE; panel.alpha = 0f
+        addView(ayar, LayoutParams(dp(360), -1, Gravity.RIGHT))
+    }
+    fun ayarAc() { kapat(); ayar.ac() }
+    /** Panel açıkken yön, OK ve MENU önce panele gider; paneli kapatan tuşun bırakılışı da yutulur. */
+    fun tus(e: KeyEvent): Boolean {
+        if (yutulan == e.keyCode && !(e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)) {
+            if (e.action == KeyEvent.ACTION_UP) yutulan = 0
+            if (!ayar.acik) return true
+        }
+        if (!ayar.acik || !ayar.tus(e)) return false
+        if (e.action == KeyEvent.ACTION_DOWN) yutulan = e.keyCode
+        return true
     }
     private fun daire(renk: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(renk) }
 
     /** Paneli gösterir; oynuyorsa 3 sn sonra gizlenir. */
     fun ac() {
         removeCallbacks(gizle)
-        if (!acik) { acik = true; panel.visibility = VISIBLE; panel.animate().alpha(1f).setDuration(200).withEndAction(null).start(); panel.tazele() }
+        if (ayar.acik) return
+        if (!acik) { acik = true; acikDegisti?.invoke(true); panel.visibility = VISIBLE; panel.animate().alpha(1f).setDuration(200).withEndAction(null).start(); panel.tazele() }
         if (oynuyor && !sariyor) postDelayed(gizle, 3_000)
     }
     fun kapat() {
         removeCallbacks(gizle)
         if (!acik) return
         acik = false
+        acikDegisti?.invoke(false)
         panel.animate().alpha(0f).setDuration(200).withEndAction { panel.visibility = INVISIBLE; panel.dur() }.start()
     }
     fun oynatma(o: Boolean) { oynuyor = o; if (acik || !o) ac() }
@@ -108,7 +128,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
         if (!evet) donen.visibility = GONE else if (donen.visibility != VISIBLE) postDelayed(donenGoster, 500)
     }
 
-    fun durdur() { removeCallbacks(gizle); removeCallbacks(halkaSil); halka.visibility = GONE; yukleniyor(false); panel.dur(); oynatici = null }
+    fun durdur() { removeCallbacks(gizle); removeCallbacks(halkaSil); halka.visibility = GONE; yukleniyor(false); panel.dur(); ayar.kapat(); ayar.kaynak = { emptyList() }; oynatici = null }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE) ac()
@@ -116,6 +136,7 @@ class OynaticiArayuz(c: Context, ad: String) : FrameLayout(c) {
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_UP) {
+            if (ayar.acik) { ayar.kapat(); return true }
             val oran = if (acik) panel.cubukOrani(e.x, e.y) else null
             ac(); tiklandi?.invoke(oran)
         }
